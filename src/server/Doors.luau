@@ -151,7 +151,7 @@ function Doors.Create(spec: DoorSpec): Door
 	if spec.Peephole then
 		Build.Part({
 			Name = "Peephole",
-			Size = Vector3.new(0.25, 0.25, thickness + 0.1),
+			Size = Vector3.new(thickness + 0.12, 0.4, 0.4),
 			Shape = Enum.PartType.Cylinder,
 			CFrame = local_(w / 2, 5.2, 0) * CFrame.Angles(0, math.rad(90), 0),
 			Color = Color3.fromRGB(40, 40, 40),

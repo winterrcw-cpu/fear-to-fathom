@@ -21,7 +21,7 @@ local Caught = require(script.Parent.Caught)
 
 type Session = Session.Session
 
-local INSIDE_FRONT = Vector3.new(-12, 1, -16)
+local INSIDE_FRONT = Vector3.new(-12, 1, -18.5)
 
 -- The man walks off across the yard and disappears behind the barn.
 local function walkAway(S: Session)
@@ -96,7 +96,9 @@ local function pursue(S: Session): string
 					S:Loop("ChaseMusic", true)
 					task.wait(0.9)
 				end
-				local result = man:Chase(S.Player, flashlight, 3)
+				local result = man:Chase(S.Player, flashlight, 3, function()
+					return S:InHouse()
+				end)
 				if result == "Caught" then
 					return "Caught"
 				end
@@ -160,10 +162,17 @@ return function(S: Session): string
 	man:Spawn(CFrame.lookAt(Vector3.new(-12, 1, -24.2), Vector3.new(-12, 1, -18)))
 	man.Light.Enabled = false
 
-	-- Optional: the peephole.
+	-- Optional: the peephole. Looking through it (or walking right up to the door) starts
+	-- the conversation.
 	local peephole = S:Door("Front").Model:FindFirstChild("Peephole")
+	local peeping, lookedThrough = false, false
 	if peephole then
 		Interaction.Register(peephole, "Look through the peephole", function()
+			if peeping or S.Flags.OnCall then
+				return
+			end
+			peeping = true
+			Interaction.Unregister(peephole)
 			S:Spawn(function()
 				S:Freeze(true)
 				S:CameraOverride(R.Spawns.Peephole, 105)
@@ -171,7 +180,7 @@ return function(S: Session): string
 				S:Think("A man. Forties, maybe. Ball cap. I've never seen him before.")
 				task.wait(0.5)
 				S:CameraOverride(nil)
-				S:Freeze(false)
+				lookedThrough = true
 			end)
 		end)
 	end
@@ -183,10 +192,13 @@ return function(S: Session): string
 		end
 	end)
 	S:WaitUntil(function()
-		return S:InHouse() and S:Near(INSIDE_FRONT, 8) and not S.Flags.OnCall
+		if lookedThrough then
+			return true
+		end
+		return not peeping and not S.Flags.OnCall and S:InHouse() and S:Near(INSIDE_FRONT, 2.5)
 	end)
 	task.cancel(knockAgain)
-	if peephole then
+	if peephole and not peeping then
 		Interaction.Unregister(peephole)
 	end
 	Hiding.Force(S.Player, R.HideSpots)

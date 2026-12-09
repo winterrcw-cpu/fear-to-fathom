@@ -80,16 +80,18 @@ end
 function Session.All(self: Session, fns: { () -> () })
 	local remaining = #fns
 	local thread = coroutine.running()
+	local waiting = false
 	for _, fn in fns do
 		self:Spawn(function()
 			fn()
 			remaining -= 1
-			if remaining == 0 then
+			if remaining == 0 and waiting then
 				task.spawn(thread)
 			end
 		end)
 	end
 	if remaining > 0 then
+		waiting = true
 		coroutine.yield()
 	end
 end

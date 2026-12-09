@@ -28,7 +28,7 @@ Config.InteractTag = "Interactable"
 -- Stalker AI
 Config.StalkerWalkSpeed = 8
 Config.StalkerSearchSpeed = 7
-Config.StalkerChaseSpeed = 17
+Config.StalkerChaseSpeed = 15 -- same as sprinting: you only escape while your stamina lasts
 Config.StalkerSightRange = 55
 Config.StalkerSightAngle = 70 -- half-angle in degrees
 Config.StalkerCatchDistance = 4

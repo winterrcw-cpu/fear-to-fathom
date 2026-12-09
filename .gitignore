@@ -3,3 +3,6 @@
 *.rbxl.lock
 *.rbxlx.lock
 sourcemap.json
+
+# The prebuilt place file is committed for people without Rojo.
+!build/TOLD_IN_THE_DARK.rbxlx

@@ -115,7 +115,7 @@ Players.PlayerAdded:Connect(function(player: Player)
 	player:LoadCharacter()
 	-- Give the client a moment to build its UI before the menu command arrives.
 	task.delay(1, function()
-		if player.Parent then
+		if player.Parent and not running then
 			showMenu(player)
 		end
 	end)

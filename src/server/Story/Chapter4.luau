@@ -81,6 +81,7 @@ return function(S: Session, entry: string): string
 	S:Loop("DreadDrone", true, 2)
 	S:Hint("Hide in a wardrobe or the pantry. Turn your flashlight off.", 7)
 	man.Light.Enabled = true
+	man.OpenExterior = true
 	man:SetSpeed(Config.StalkerSearchSpeed)
 
 	-- If he came through a door, give him a moment to step in.
@@ -238,9 +239,17 @@ return function(S: Session, entry: string): string
 		task.wait(1.5)
 		S:Say("Man", "...!")
 		man:SetSpeed(Config.StalkerChaseSpeed)
-		local exitNode = if entry == "Window" then "G_Window" elseif entry == "Side" then "K_Side" else "LR_Front"
 		S:Spawn(function()
-			man:GoTo(exitNode)
+			-- Out the way he came in.
+			if entry == "Window" then
+				man:GoTo("G_Window")
+			elseif entry == "Side" then
+				Doors.SetLocked("Side", false)
+				man:GoTo("SideOut")
+			else
+				Doors.SetLocked("Front", false)
+				man:GoTo("Porch")
+			end
 			man:Despawn()
 		end)
 		task.wait(4)
@@ -270,7 +279,7 @@ return function(S: Session, entry: string): string
 		man:Despawn()
 	end)
 	task.wait(12)
-	Audio.Play("TruckIdle", R.GrandpaTruck.Parts.Hood)
+	Audio.Play("TruckIdle", R.GrandpaTruck.Parts.Hood.Position)
 	task.wait(2)
 	R.GrandpaTruck.Model.Parent = nil
 	S:Think("An engine. Grandpa's truck.")

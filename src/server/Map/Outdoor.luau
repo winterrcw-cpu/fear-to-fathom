@@ -52,16 +52,16 @@ end
 local function tree(parent: Instance, x: number, z: number, rng: Random)
 	local height = rng:NextNumber(18, 30)
 	local trunkColor = Color3.fromRGB(62, 48, 38)
-	Build.Cylinder({ Name = "Trunk", Size = Vector3.new(1.6, height * 0.55, 1.6), Base = Vector3.new(x, -0.5, z), Color = trunkColor, Material = Enum.Material.Wood, Parent = parent })
+	Build.Cylinder({ Name = "Trunk", Size = Vector3.new(1.6, height * 0.62, 1.6), Base = Vector3.new(x, -0.5, z), Color = trunkColor, Material = Enum.Material.Wood, Parent = parent })
 	local green = Color3.fromRGB(34, 52, 38):Lerp(Color3.fromRGB(48, 62, 40), rng:NextNumber())
 	local layers = 3
 	for i = 1, layers do
 		local t = (i - 1) / layers
 		local width = (1 - t * 0.6) * rng:NextNumber(9, 12)
-		local y = height * (0.3 + t * 0.5)
+		local y = height * (0.46 + t * 0.36)
 		Build.Part({
 			Name = "Needles",
-			Size = Vector3.new(width, height * 0.28, width),
+			Size = Vector3.new(width, height * 0.24, width),
 			CFrame = CFrame.new(x, y, z) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0),
 			Color = green,
 			Material = Enum.Material.Grass,

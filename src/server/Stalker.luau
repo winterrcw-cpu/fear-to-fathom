@@ -33,6 +33,7 @@ export type Stalker = typeof(setmetatable(
 		IgnoreList: { Instance },
 		Spawned: boolean,
 		Current: string?,
+		OpenExterior: boolean,
 	},
 	Stalker
 ))
@@ -133,6 +134,7 @@ function Stalker.new(graph: Graph, alive: () -> boolean, ignore: { Instance }): 
 		IgnoreList = ignore,
 		Spawned = false,
 		Current = nil,
+		OpenExterior = false,
 	}, Stalker)
 
 	for name, id in ANIMS do
@@ -217,9 +219,11 @@ local function flatDistance(a: Vector3, b: Vector3): number
 	return Vector2.new(a.X - b.X, a.Z - b.Z).Magnitude
 end
 
+local EXTERIOR_DOORS = { Front = true, Side = true, Coop = true }
+
 local function openDoorsNear(self: Stalker)
 	for _, door in Doors.ClosedNear(self.Root.Position, 5.5) do
-		if not door.Locked then
+		if not door.Locked and (self.OpenExterior or not EXTERIOR_DOORS[door.Id]) then
 			task.spawn(Doors.Open, door.Id, 0.45)
 		end
 	end
@@ -429,8 +433,15 @@ end
 export type ChaseResult = "Caught" | "Lost" | "Stopped" | "SawHide"
 
 -- Runs after the player until he catches them or loses them for `loseAfter` seconds.
-function Stalker.Chase(self: Stalker, player: Player, flashlightOn: () -> boolean, loseAfter: number?): (ChaseResult, Vector3?)
+function Stalker.Chase(
+	self: Stalker,
+	player: Player,
+	flashlightOn: () -> boolean,
+	loseAfter: number?,
+	stopIf: (() -> boolean)?
+): (ChaseResult, Vector3?)
 	self:SetSpeed(Config.StalkerChaseSpeed)
+	local started = os.clock()
 	local lastSeen = os.clock()
 	local lastPos: Vector3? = nil
 	local lastIssue = 0
@@ -442,6 +453,15 @@ function Stalker.Chase(self: Stalker, player: Player, flashlightOn: () -> boolea
 			break
 		end
 		local now = os.clock()
+		if stopIf and stopIf() then
+			result = "Stopped"
+			break
+		end
+		-- Never chase forever (e.g. staring at the player through a window).
+		if now - started > 25 then
+			result = "Lost"
+			break
+		end
 		if player:GetAttribute("Hidden") then
 			if now - lastSeen < 0.9 then
 				result = "SawHide"
