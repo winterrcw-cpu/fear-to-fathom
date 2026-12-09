@@ -173,6 +173,9 @@ return function(S: Session)
 	R.FireLogs.Transparency = 0
 	R.Fire.Enabled = true
 	R.FireLight.Enabled = true
+	if R.ChimneySmoke then
+		R.ChimneySmoke.Enabled = true
+	end
 	Audio.Loop("FireCrackle", R.FireLogs, true)
 	S:Complete("fire")
 	S:Spawn(function()

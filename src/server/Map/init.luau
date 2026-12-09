@@ -3,7 +3,11 @@
 -- door, hiding spot and waypoint the story needs.
 
 local House = require(script.House)
+local HouseDetail = require(script.HouseDetail)
 local Outdoor = require(script.Outdoor)
+local Terrain = require(script.Terrain)
+local Nature = require(script.Nature)
+local Props = require(script.Props)
 local Build = require(script.Build)
 local Doors = require(script.Parent.Doors)
 
@@ -114,17 +118,37 @@ local function buildGraph(): Graph
 	return { Nodes = NODES, Links = links }
 end
 
+-- Trees, fields, fences and farm props never change, so they're built once per server into
+-- workspace.Scenery and survive restarts. Only workspace.Map (things the story touches) is rebuilt.
+local sceneryBuilt = false
+local function buildScenery()
+	if sceneryBuilt then
+		return
+	end
+	sceneryBuilt = true
+	local old = workspace:FindFirstChild("Scenery")
+	if old then
+		old:Destroy()
+	end
+	local scenery = Build.Folder("Scenery", nil)
+	Nature.Build(scenery)
+	Props.Build(scenery)
+	scenery.Parent = workspace
+end
+
 function Map.Build(): { [string]: any }
 	local old = workspace:FindFirstChild("Map")
 	if old then
 		old:Destroy()
 	end
 	Doors.Clear()
-	Outdoor.BuildTerrain()
+	Terrain.Build()
+	buildScenery()
 
 	local map = Build.Folder("Map", nil)
 	local refs: { [string]: any } = {}
 	House.Build(map, refs)
+	HouseDetail.Build(map, refs)
 	Outdoor.Build(map, refs)
 
 	local spawn = Instance.new("SpawnLocation")

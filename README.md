@@ -18,7 +18,13 @@ The game is built like a "based on a true story" slow-burn horror game: a long c
 - **Holding your breath.** When he stands right outside your hiding spot, hold Space until he leaves.
 - **A stalker AI** that walks routes through the house, opens doors, checks hiding spots, and chases you if he sees you. Your flashlight makes you easier to spot.
 - **Four endings**, saved per player and shown on the main menu.
-- **The whole map is built by code** when the server starts: the farmhouse, barn, chicken coop, yard, road and terrain. There are no models to import.
+- **The whole map is built by code** when the server starts, so there are no models to import. That covers:
+  - the farmhouse (shutters, gutters, chimney smoke, a furnished interior), barn and chicken coop;
+  - rolling terrain with a pond, dirt tracks and the county road;
+  - a pine and autumn woods with a far treeline, and a cornfield with a scarecrow;
+  - a windmill, grain silo, old tractor, stone well, clothesline, hay bales, fences, power lines and a mailbox;
+  - detailed cars and pickups.
+- **Ambient motion.** The windmill turns, swings drift, washing flaps in the wind and the hall clock's pendulum swings. Each client animates these itself, so it costs no network traffic.
 
 ## Running it
 
@@ -110,7 +116,14 @@ default.project.json   Rojo project: maps src/ into the place, sets Lighting/Wor
 src/shared/            ReplicatedStorage.Shared: Config, Remotes, Sounds, Items, Endings
 src/server/            ServerScriptService.Server
   init.server.luau     Startup, menu, start/restart
-  Map/                 Builds the farm (House, Outdoor, Vehicles, Wardrobe) + AI waypoint graph
+  Map/                 Builds the farm + AI waypoint graph:
+    House, HouseDetail   Farmhouse shell, rooms, furniture; trim, roof detail, clutter
+    Outdoor              Porch, barn, coop, woodpile, story vehicles (rebuilt each restart)
+    Terrain              Ground, hills, pond, tracks, road (built once per server)
+    Nature, Props        Trees, corn, reeds; windmill, silo, fences, poles (built once,
+                         into workspace.Scenery)
+    Vehicles, Wardrobe   Car/pickup builders; the hiding-spot wardrobes
+    Build                Part helpers, plus Build.Animate to tag a model to Spin or Sway
   Story/               Chapter1–4, Telephone, Props, Caught cinematic
   Stalker.luau         The man: pathing on the waypoint graph, sight, chase
   Director.luau        Server → client commands (subtitles, choices, fades, camera)
@@ -119,10 +132,24 @@ src/server/            ServerScriptService.Server
 src/client/            StarterPlayerScripts.Client
   CameraController     First-person camera, head bob, cutscene overrides, hide view
   Movement, Interactor, ViewModel (held items + flashlight), Effects (VHS), Audio
+  Ambient              Animates models tagged Spin/Sway (windmill, swings, clock)
   UI/                  HUD, phone, choice/narration/breath screens, menu, endings
 ```
 
 Most gameplay numbers (speeds, stamina, the stalker's sight range and chase speed, breath timing) are in `src/shared/Config.luau`.
+
+### Tweaking the landscape
+
+- Anything the story touches is rebuilt into `workspace.Map` on every restart.
+- Static scenery is built once per server into `workspace.Scenery` and the Terrain.
+- To look around without playing, press Play in Studio, then switch to the server view and fly the camera.
+- To move things around:
+  - **Woods.** `Terrain.Woods` sets where the woods are. The tree count is the `scatter(..., 250, ...)` call in `Nature.luau`.
+  - **Cornfield.** `Nature.Cornfield` sets where the corn grows.
+  - **Pond.** `Terrain.Pond` sets the pond's centre and size.
+- Keep big props out of the stalker's walking routes. These are the outdoor edges in `Map/init.luau`.
+- Keep the windows' view down the driveway to the road clear. The story uses it.
+- **Making something move.** Give a model a `PrimaryPart` at its axis and call `Build.Animate(model, "Spin" | "Sway", speed, amount)`.
 
 ## Status
 

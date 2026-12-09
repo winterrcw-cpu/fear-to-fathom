@@ -170,7 +170,8 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "ChimneyBreast", Vector3.new(3, 2.6, 6), Vector3.new(-28, FLOOR + 9.8, -8), C.Brick, Enum.Material.Brick)
 	box(furniture, "Mantel", Vector3.new(3.7, 0.35, 7.4), Vector3.new(-27.65, FLOOR + 8.6, -8), C.DarkWood, Enum.Material.Wood)
 	box(furniture, "Soot", Vector3.new(0.2, 4.6, 4), Vector3.new(-29.4, FLOOR + 2.7, -8), Color3.fromRGB(20, 18, 18), Enum.Material.Slate)
-	refs.Matches = box(furniture, "Matches", Vector3.new(0.5, 0.18, 0.3), Vector3.new(-27.2, FLOOR + 8.87, -6), Color3.fromRGB(190, 40, 40))
+	-- On the mantel's front ledge: behind x = -26.5 is the chimney breast, where the ray can't reach.
+	refs.Matches = box(furniture, "Matches", Vector3.new(0.3, 0.18, 0.5), Vector3.new(-26.15, FLOOR + 8.865, -6), Color3.fromRGB(190, 40, 40))
 
 	local fireLogs = box(furniture, "FireLogs", Vector3.new(2, 0.5, 2.6), Vector3.new(-28.4, FLOOR + 0.65, -8), Color3.fromRGB(70, 48, 32), Enum.Material.Wood, { Transparency = 1, CanCollide = false })
 	local fire = Instance.new("Fire")
@@ -199,7 +200,7 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "CouchBack", Vector3.new(1, 3, 7), Vector3.new(-18.5, FLOOR + 1.5, -8), C.Fabric, Enum.Material.Fabric)
 	box(furniture, "CouchArm", Vector3.new(4, 2.2, 0.8), Vector3.new(-20, FLOOR + 1.1, -11.9), C.Fabric, Enum.Material.Fabric)
 	box(furniture, "CouchArm", Vector3.new(4, 2.2, 0.8), Vector3.new(-20, FLOOR + 1.1, -4.1), C.Fabric, Enum.Material.Fabric)
-	box(furniture, "Blanket", Vector3.new(2.6, 0.2, 2.4), Vector3.new(-20.6, FLOOR + 1.7, -6), Color3.fromRGB(160, 120, 60), Enum.Material.Fabric)
+	box(furniture, "Blanket", Vector3.new(2.6, 0.2, 2.4), Vector3.new(-20.6, FLOOR + 2.08, -6), Color3.fromRGB(160, 120, 60), Enum.Material.Fabric)
 
 	box(furniture, "TVStand", Vector3.new(4, 2, 1.8), Vector3.new(-25, FLOOR + 1, -18.6), C.DarkWood, Enum.Material.Wood)
 	box(furniture, "TV", Vector3.new(3.6, 2.8, 2), Vector3.new(-25, FLOOR + 3.4, -18.6), Color3.fromRGB(40, 36, 34))
@@ -291,7 +292,7 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "Tub", Vector3.new(3.6, 2.2, 7), Vector3.new(-5.9, FLOOR + 1.1, 16.4), Color3.fromRGB(236, 236, 232))
 	box(furniture, "Toilet", Vector3.new(1.6, 1.8, 2.2), Vector3.new(2.6, FLOOR + 0.9, 18.6), Color3.fromRGB(236, 236, 232))
 	box(furniture, "BathSink", Vector3.new(2.4, 3, 1.6), Vector3.new(-0.5, FLOOR + 1.5, 19), Color3.fromRGB(236, 236, 232))
-	box(furniture, "Mirror", Vector3.new(2.2, 2.6, 0.1), Vector3.new(-0.5, FLOOR + 5.4, 19.68), Color3.fromRGB(180, 190, 195), Enum.Material.Glass, { Reflectance = 0.4 })
+	box(furniture, "Mirror", Vector3.new(2.2, 2.6, 0.1), Vector3.new(-0.5, FLOOR + 5.4, 19.42), Color3.fromRGB(180, 190, 195), Enum.Material.Glass, { Reflectance = 0.4 })
 
 	-- Gran's room ----------------------------------------------------------------------------
 	bed("GranBed", 22, 6, Color3.fromRGB(150, 110, 120))

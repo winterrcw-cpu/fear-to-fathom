@@ -13,6 +13,7 @@ local Effects = require(script.Effects)
 local CameraController = require(script.CameraController)
 local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
+local Ambient = require(script.Ambient)
 local ViewModel = require(script.ViewModel)
 local Hud = require(script.UI.Hud)
 local Phone = require(script.UI.Phone)
@@ -38,6 +39,7 @@ task.spawn(function()
 end)
 
 CameraController.Start()
+Ambient.Start()
 
 Interactor.OnTargetChanged = Hud.SetPrompt
 

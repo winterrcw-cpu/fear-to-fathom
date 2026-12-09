@@ -204,4 +204,60 @@ function Build.Wall(x1: number, z1: number, x2: number, z2: number, opts: WallOp
 	return glassPanes
 end
 
+-- Shapes between two points -------------------------------------------------------------------
+
+local function withShape(props: { [string]: any }, size: Vector3, cf: CFrame, shape: Enum.PartType?): Part
+	local p = table.clone(props) :: any
+	p.Size = size
+	p.CFrame = cf
+	p.Shape = shape
+	return Build.Part(p)
+end
+
+-- A round rod (cylinder) running from a to b. `props` takes the usual PartProps minus Size/CFrame.
+function Build.Rod(a: Vector3, b: Vector3, diameter: number, props: { [string]: any }): Part
+	local delta = b - a
+	local mid = (a + b) / 2
+	local cf
+	if math.abs(delta.Unit.Y) > 0.999 then
+		cf = CFrame.new(mid) * CFrame.Angles(0, 0, math.rad(90))
+	else
+		cf = CFrame.lookAt(mid, b) * CFrame.Angles(0, math.rad(90), 0)
+	end
+	return withShape(props, Vector3.new(delta.Magnitude, diameter, diameter), cf, Enum.PartType.Cylinder)
+end
+
+-- A square-section beam (block) running from a to b.
+function Build.Strut(a: Vector3, b: Vector3, width: number, height: number, props: { [string]: any }): Part
+	local delta = b - a
+	local mid = (a + b) / 2
+	local cf
+	if math.abs(delta.Unit.Y) > 0.999 then
+		cf = CFrame.new(mid) * CFrame.Angles(math.rad(90), 0, 0)
+	else
+		cf = CFrame.lookAt(mid, b)
+	end
+	return withShape(props, Vector3.new(width, height, delta.Magnitude), cf, nil)
+end
+
+-- A sphere of the given diameter.
+function Build.Ball(center: Vector3, diameter: number, props: { [string]: any }): Part
+	return withShape(props, Vector3.one * diameter, CFrame.new(center), Enum.PartType.Ball)
+end
+
+-- A flat disc / drum: a cylinder whose round faces point along the CFrame's Y axis.
+function Build.Disc(cf: CFrame, diameter: number, thickness: number, props: { [string]: any }): Part
+	return withShape(props, Vector3.new(thickness, diameter, diameter), cf * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+end
+
+-- Marks a model that the client animates (see client/Ambient). The model's pivot is the axis.
+--   "Spin": turns steadily around the pivot's Z axis at `speed` radians per second.
+--   "Sway": swings back and forth around the pivot's X axis by `amount` radians.
+function Build.Animate(model: Model, kind: "Spin" | "Sway", speed: number, amount: number?)
+	model:SetAttribute("AnimSpeed", speed)
+	model:SetAttribute("AnimAmount", amount or 0)
+	model:SetAttribute("AnimPhase", math.random() * math.pi * 2)
+	model:AddTag(kind)
+end
+
 return Build

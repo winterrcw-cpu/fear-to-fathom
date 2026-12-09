@@ -1366,7 +1366,11 @@ return Interaction
 -- door, hiding spot and waypoint the story needs.
 
 local House = require(script.House)
+local HouseDetail = require(script.HouseDetail)
 local Outdoor = require(script.Outdoor)
+local Terrain = require(script.Terrain)
+local Nature = require(script.Nature)
+local Props = require(script.Props)
 local Build = require(script.Build)
 local Doors = require(script.Parent.Doors)
 
@@ -1477,17 +1481,37 @@ local function buildGraph(): Graph
 	return { Nodes = NODES, Links = links }
 end
 
+-- Trees, fields, fences and farm props never change, so they're built once per server into
+-- workspace.Scenery and survive restarts. Only workspace.Map (things the story touches) is rebuilt.
+local sceneryBuilt = false
+local function buildScenery()
+	if sceneryBuilt then
+		return
+	end
+	sceneryBuilt = true
+	local old = workspace:FindFirstChild("Scenery")
+	if old then
+		old:Destroy()
+	end
+	local scenery = Build.Folder("Scenery", nil)
+	Nature.Build(scenery)
+	Props.Build(scenery)
+	scenery.Parent = workspace
+end
+
 function Map.Build(): { [string]: any }
 	local old = workspace:FindFirstChild("Map")
 	if old then
 		old:Destroy()
 	end
 	Doors.Clear()
-	Outdoor.BuildTerrain()
+	Terrain.Build()
+	buildScenery()
 
 	local map = Build.Folder("Map", nil)
 	local refs: { [string]: any } = {}
 	House.Build(map, refs)
+	HouseDetail.Build(map, refs)
 	Outdoor.Build(map, refs)
 
 	local spawn = Instance.new("SpawnLocation")
@@ -1733,6 +1757,62 @@ function Build.Wall(x1: number, z1: number, x2: number, z2: number, opts: WallOp
 	return glassPanes
 end
 
+-- Shapes between two points -------------------------------------------------------------------
+
+local function withShape(props: { [string]: any }, size: Vector3, cf: CFrame, shape: Enum.PartType?): Part
+	local p = table.clone(props) :: any
+	p.Size = size
+	p.CFrame = cf
+	p.Shape = shape
+	return Build.Part(p)
+end
+
+-- A round rod (cylinder) running from a to b. `props` takes the usual PartProps minus Size/CFrame.
+function Build.Rod(a: Vector3, b: Vector3, diameter: number, props: { [string]: any }): Part
+	local delta = b - a
+	local mid = (a + b) / 2
+	local cf
+	if math.abs(delta.Unit.Y) > 0.999 then
+		cf = CFrame.new(mid) * CFrame.Angles(0, 0, math.rad(90))
+	else
+		cf = CFrame.lookAt(mid, b) * CFrame.Angles(0, math.rad(90), 0)
+	end
+	return withShape(props, Vector3.new(delta.Magnitude, diameter, diameter), cf, Enum.PartType.Cylinder)
+end
+
+-- A square-section beam (block) running from a to b.
+function Build.Strut(a: Vector3, b: Vector3, width: number, height: number, props: { [string]: any }): Part
+	local delta = b - a
+	local mid = (a + b) / 2
+	local cf
+	if math.abs(delta.Unit.Y) > 0.999 then
+		cf = CFrame.new(mid) * CFrame.Angles(math.rad(90), 0, 0)
+	else
+		cf = CFrame.lookAt(mid, b)
+	end
+	return withShape(props, Vector3.new(width, height, delta.Magnitude), cf, nil)
+end
+
+-- A sphere of the given diameter.
+function Build.Ball(center: Vector3, diameter: number, props: { [string]: any }): Part
+	return withShape(props, Vector3.one * diameter, CFrame.new(center), Enum.PartType.Ball)
+end
+
+-- A flat disc / drum: a cylinder whose round faces point along the CFrame's Y axis.
+function Build.Disc(cf: CFrame, diameter: number, thickness: number, props: { [string]: any }): Part
+	return withShape(props, Vector3.new(thickness, diameter, diameter), cf * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+end
+
+-- Marks a model that the client animates (see client/Ambient). The model's pivot is the axis.
+--   "Spin": turns steadily around the pivot's Z axis at `speed` radians per second.
+--   "Sway": swings back and forth around the pivot's X axis by `amount` radians.
+function Build.Animate(model: Model, kind: "Spin" | "Sway", speed: number, amount: number?)
+	model:SetAttribute("AnimSpeed", speed)
+	model:SetAttribute("AnimAmount", amount or 0)
+	model:SetAttribute("AnimPhase", math.random() * math.pi * 2)
+	model:AddTag(kind)
+end
+
 return Build
 ]]></string>
           </Properties>
@@ -1912,7 +1992,8 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "ChimneyBreast", Vector3.new(3, 2.6, 6), Vector3.new(-28, FLOOR + 9.8, -8), C.Brick, Enum.Material.Brick)
 	box(furniture, "Mantel", Vector3.new(3.7, 0.35, 7.4), Vector3.new(-27.65, FLOOR + 8.6, -8), C.DarkWood, Enum.Material.Wood)
 	box(furniture, "Soot", Vector3.new(0.2, 4.6, 4), Vector3.new(-29.4, FLOOR + 2.7, -8), Color3.fromRGB(20, 18, 18), Enum.Material.Slate)
-	refs.Matches = box(furniture, "Matches", Vector3.new(0.5, 0.18, 0.3), Vector3.new(-27.2, FLOOR + 8.87, -6), Color3.fromRGB(190, 40, 40))
+	-- On the mantel's front ledge: behind x = -26.5 is the chimney breast, where the ray can't reach.
+	refs.Matches = box(furniture, "Matches", Vector3.new(0.3, 0.18, 0.5), Vector3.new(-26.15, FLOOR + 8.865, -6), Color3.fromRGB(190, 40, 40))
 
 	local fireLogs = box(furniture, "FireLogs", Vector3.new(2, 0.5, 2.6), Vector3.new(-28.4, FLOOR + 0.65, -8), Color3.fromRGB(70, 48, 32), Enum.Material.Wood, { Transparency = 1, CanCollide = false })
 	local fire = Instance.new("Fire")
@@ -1941,7 +2022,7 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "CouchBack", Vector3.new(1, 3, 7), Vector3.new(-18.5, FLOOR + 1.5, -8), C.Fabric, Enum.Material.Fabric)
 	box(furniture, "CouchArm", Vector3.new(4, 2.2, 0.8), Vector3.new(-20, FLOOR + 1.1, -11.9), C.Fabric, Enum.Material.Fabric)
 	box(furniture, "CouchArm", Vector3.new(4, 2.2, 0.8), Vector3.new(-20, FLOOR + 1.1, -4.1), C.Fabric, Enum.Material.Fabric)
-	box(furniture, "Blanket", Vector3.new(2.6, 0.2, 2.4), Vector3.new(-20.6, FLOOR + 1.7, -6), Color3.fromRGB(160, 120, 60), Enum.Material.Fabric)
+	box(furniture, "Blanket", Vector3.new(2.6, 0.2, 2.4), Vector3.new(-20.6, FLOOR + 2.08, -6), Color3.fromRGB(160, 120, 60), Enum.Material.Fabric)
 
 	box(furniture, "TVStand", Vector3.new(4, 2, 1.8), Vector3.new(-25, FLOOR + 1, -18.6), C.DarkWood, Enum.Material.Wood)
 	box(furniture, "TV", Vector3.new(3.6, 2.8, 2), Vector3.new(-25, FLOOR + 3.4, -18.6), Color3.fromRGB(40, 36, 34))
@@ -2033,7 +2114,7 @@ function House.Build(map: Instance, refs: { [string]: any })
 	box(furniture, "Tub", Vector3.new(3.6, 2.2, 7), Vector3.new(-5.9, FLOOR + 1.1, 16.4), Color3.fromRGB(236, 236, 232))
 	box(furniture, "Toilet", Vector3.new(1.6, 1.8, 2.2), Vector3.new(2.6, FLOOR + 0.9, 18.6), Color3.fromRGB(236, 236, 232))
 	box(furniture, "BathSink", Vector3.new(2.4, 3, 1.6), Vector3.new(-0.5, FLOOR + 1.5, 19), Color3.fromRGB(236, 236, 232))
-	box(furniture, "Mirror", Vector3.new(2.2, 2.6, 0.1), Vector3.new(-0.5, FLOOR + 5.4, 19.68), Color3.fromRGB(180, 190, 195), Enum.Material.Glass, { Reflectance = 0.4 })
+	box(furniture, "Mirror", Vector3.new(2.2, 2.6, 0.1), Vector3.new(-0.5, FLOOR + 5.4, 19.42), Color3.fromRGB(180, 190, 195), Enum.Material.Glass, { Reflectance = 0.4 })
 
 	-- Gran's room ----------------------------------------------------------------------------
 	bed("GranBed", 22, 6, Color3.fromRGB(150, 110, 120))
@@ -2059,51 +2140,724 @@ return House
         </Item>
         <Item class="ModuleScript" referent="19">
           <Properties>
-            <string name="Name">Outdoor</string>
+            <string name="Name">HouseDetail</string>
             <string name="Source"><![CDATA[--!strict
--- Everything outside the farmhouse: terrain, driveway, porch, vehicles, barn and hay loft,
--- chicken coop, woodpile, fences and the treeline.
-
-local ServerStorage = game:GetService("ServerStorage")
+-- Second pass over the farmhouse: everything that makes it read as a lived-in 2006 farmhouse
+-- rather than a box with holes in it. Outside: window casings, sills and shutters, corner boards,
+-- fascia, gutters and downspouts, rake boards, ridge cap, gable vents, the chimney cap (with the
+-- smoke the story turns on when the fire is lit), a leaning TV antenna, a cellar bulkhead and a
+-- hose by the side door. Inside: cushions, lamps, the coat rack, rabbit ears and a VCR, kitchen
+-- cabinets and clutter, a pendulum clock, bathroom fittings, and Gran's rocking chair.
+--
+-- Nothing here is a story ref except ChimneySmoke, and none of it is a light source: every light
+-- in the house is in refs.HouseLights so the power cut can turn it off. Small clutter is
+-- CanQuery = false so it never gets between the player's interaction ray and the thing they want.
 
 local Build = require(script.Parent.Build)
-local Vehicles = require(script.Parent.Vehicles)
-local Doors = require(script.Parent.Parent.Doors)
 
-local Outdoor = {}
+local HouseDetail = {}
 
-local BARN_RED = Color3.fromRGB(116, 40, 34)
-local WOOD = Color3.fromRGB(108, 80, 54)
+local M = Enum.Material
+type P = { [string]: any }
 
-local terrainBuilt = false
+local FLOOR = 1
 
-function Outdoor.BuildTerrain()
-	if terrainBuilt then
+local TRIM = Color3.fromRGB(232, 228, 216)
+local SHUTTER = Color3.fromRGB(46, 70, 52)
+local GUTTER = Color3.fromRGB(196, 194, 186)
+local DARK_WOOD = Color3.fromRGB(78, 56, 40)
+local WOOD = Color3.fromRGB(120, 88, 60)
+local BRASS = Color3.fromRGB(176, 146, 80)
+local IRON = Color3.fromRGB(52, 52, 54)
+
+local function props(parent: Instance, name: string, colour: Color3, material: Enum.Material?, extra: P?): P
+	local t: P = { Name = name, Color = colour, Material = material or M.SmoothPlastic, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+local function box(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t = props(parent, name, colour, material, extra)
+	t.Size = size
+	t.CFrame = cf
+	return Build.Part(t :: any)
+end
+
+-- Decorative clutter: no collisions, no raycasts, no shadows.
+local SOFT: P = { CanCollide = false, CanQuery = false, CastShadow = false }
+local NOHIT: P = { CanCollide = false, CanQuery = false }
+
+local function clutter(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?): Part
+	return box(parent, name, size, cf, colour, material, NOHIT)
+end
+
+local function upright(parent: Instance, name: string, diameter: number, height: number, base: Vector3, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t = props(parent, name, colour, material, extra or NOHIT)
+	t.Size = Vector3.new(diameter, height, diameter)
+	t.Base = base
+	return Build.Cylinder(t :: any)
+end
+
+-- Exterior ------------------------------------------------------------------------------------------
+
+-- Casing, drip cap, sill and apron around one window, plus optional panel shutters. `face` is the
+-- centre of the opening on the outer face of the siding; `outward` points away from the house.
+local function windowTrim(parent: Instance, face: Vector3, outward: Vector3, width: number, height: number, shutters: boolean)
+	local cf = CFrame.lookAt(face, face + outward) -- local -Z is outward, local X runs along the wall
+	local function at(x: number, y: number, z: number): CFrame
+		return cf * CFrame.new(x, y, z)
+	end
+	local casing = 0.45
+	box(parent, "Casing", Vector3.new(width + casing * 2 + 0.3, 0.55, 0.22), at(0, height / 2 + 0.275, -0.11), TRIM, M.Wood)
+	box(parent, "DripCap", Vector3.new(width + casing * 2 + 0.6, 0.14, 0.42), at(0, height / 2 + 0.62, -0.2), TRIM, M.Wood, NOHIT)
+	for _, side in { -1, 1 } do
+		box(parent, "Casing", Vector3.new(casing, height, 0.2), at(side * (width / 2 + casing / 2), 0, -0.1), TRIM, M.Wood)
+	end
+	box(parent, "Sill", Vector3.new(width + casing * 2 + 0.4, 0.22, 0.62), at(0, -height / 2 - 0.11, -0.3), TRIM, M.Wood)
+	box(parent, "Apron", Vector3.new(width + casing * 2 - 0.2, 0.45, 0.16), at(0, -height / 2 - 0.45, -0.08), TRIM, M.Wood, NOHIT)
+	if not shutters then
 		return
 	end
-	terrainBuilt = true
-	local terrain = workspace.Terrain
-	terrain:Clear()
-	terrain:FillBlock(CFrame.new(20, -4, -40), Vector3.new(720, 8, 720), Enum.Material.Grass)
-	-- Driveway and parking area.
-	terrain:FillBlock(CFrame.new(-12, -4, -92), Vector3.new(9, 8.2, 128), Enum.Material.Ground)
-	terrain:FillBlock(CFrame.new(-19, -4, -44), Vector3.new(24, 8.2, 32), Enum.Material.Ground)
-	-- Worn path from the side door to the barn.
-	local from, to = Vector3.new(34, -4, -8), Vector3.new(58, -4, 30)
-	terrain:FillBlock(CFrame.lookAt((from + to) / 2, to), Vector3.new(5, 8.2, (to - from).Magnitude), Enum.Material.Ground)
-	-- County road.
-	terrain:FillBlock(CFrame.new(20, -4, -160), Vector3.new(720, 8.3, 13), Enum.Material.Asphalt)
-	terrain:SetMaterialColor(Enum.Material.Grass, Color3.fromRGB(78, 92, 56))
-	terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(92, 76, 60))
-	terrain:SetMaterialColor(Enum.Material.Asphalt, Color3.fromRGB(54, 54, 56))
-	pcall(function()
-		terrain.Decoration = true
-	end)
+	local sw = math.min(2.2, width * 0.45)
+	for _, side in { -1, 1 } do
+		local x = side * (width / 2 + casing + 0.12 + sw / 2)
+		box(parent, "Shutter", Vector3.new(sw, height + 0.2, 0.16), at(x, 0, -0.09), SHUTTER, M.Wood)
+		-- Rails and a centre stile so each shutter reads as two raised panels.
+		for _, y in { height / 2 - 0.12, 0, -height / 2 + 0.12 } do
+			box(parent, "ShutterRail", Vector3.new(sw, 0.24, 0.06), at(x, y, -0.2), SHUTTER, M.Wood, SOFT)
+		end
+		for _, edge in { -1, 1 } do
+			box(parent, "ShutterStile", Vector3.new(0.22, height + 0.2, 0.06), at(x + edge * (sw / 2 - 0.11), 0, -0.2), SHUTTER, M.Wood, SOFT)
+		end
+		box(parent, "Hinge", Vector3.new(0.4, 0.1, 0.04), at(x - side * (sw / 2 - 0.2), height / 2 - 0.5, -0.25), IRON, M.Metal, SOFT)
+		box(parent, "Hinge", Vector3.new(0.4, 0.1, 0.04), at(x - side * (sw / 2 - 0.2), -height / 2 + 0.5, -0.25), IRON, M.Metal, SOFT)
+	end
 end
 
-local function inRect(p: Vector2, x1: number, z1: number, x2: number, z2: number): boolean
-	return p.X >= x1 and p.X <= x2 and p.Y >= z1 and p.Y <= z2
+local function doorTrim(parent: Instance, face: Vector3, outward: Vector3, width: number, height: number)
+	local cf = CFrame.lookAt(face, face + outward)
+	local function at(x: number, y: number, z: number): CFrame
+		return cf * CFrame.new(x, y, z)
+	end
+	for _, side in { -1, 1 } do
+		box(parent, "DoorCasing", Vector3.new(0.5, height + 0.5, 0.22), at(side * (width / 2 + 0.25), 0.25, -0.11), TRIM, M.Wood)
+	end
+	box(parent, "DoorHead", Vector3.new(width + 1.4, 0.6, 0.26), at(0, height / 2 + 0.3, -0.13), TRIM, M.Wood)
+	box(parent, "DoorCap", Vector3.new(width + 1.7, 0.14, 0.44), at(0, height / 2 + 0.67, -0.22), TRIM, M.Wood, NOHIT)
 end
+
+local function exterior(house: Instance)
+	local outside = Build.Folder("ExteriorTrim", house)
+	local winY = FLOOR + 5.5 -- windows run FLOOR+3 to FLOOR+8
+	local FRONT, BACK, WEST, EAST = -20.7, 20.7, -30.7, 30.7
+	local toFront, toBack = Vector3.new(0, 0, -1), Vector3.new(0, 0, 1)
+	local toWest, toEast = Vector3.new(-1, 0, 0), Vector3.new(1, 0, 0)
+
+	windowTrim(outside, Vector3.new(-24, winY, FRONT), toFront, 5, 5, true) -- living room
+	windowTrim(outside, Vector3.new(16, winY, FRONT), toFront, 5, 5, true) -- kitchen
+	windowTrim(outside, Vector3.new(-22, winY, BACK), toBack, 5, 5, true) -- guest room
+	windowTrim(outside, Vector3.new(-2, FLOOR + 6.75, BACK), toBack, 2.5, 2.5, false) -- bathroom
+	windowTrim(outside, Vector3.new(12, winY, BACK), toBack, 5, 5, true) -- Gran's room
+	windowTrim(outside, Vector3.new(WEST, winY, 3), toWest, 3, 5, false) -- hallway west
+	windowTrim(outside, Vector3.new(EAST, winY, 3), toEast, 3, 5, false) -- hallway east
+	windowTrim(outside, Vector3.new(EAST, winY, 13), toEast, 4, 5, true) -- Gran's side window
+	doorTrim(outside, Vector3.new(-12, FLOOR + 3.75, FRONT), toFront, 4.2, 7.5)
+	doorTrim(outside, Vector3.new(EAST, FLOOR + 3.75, -8), toEast, 4.2, 7.5)
+
+	-- Corner boards hide the notch where the siding skins meet.
+	for _, x in { -30.35, 30.35 } do
+		for _, z in { -20.35, 20.35 } do
+			box(outside, "CornerBoard", Vector3.new(0.8, 12.1, 0.8), CFrame.new(x, 6.05, z), TRIM, M.Wood)
+		end
+	end
+	-- A skirt board where the siding meets the ground.
+	box(outside, "Skirt", Vector3.new(61.6, 0.7, 0.14), CFrame.new(0, 0.35, FRONT - 0.07), TRIM, M.Wood, NOHIT)
+	box(outside, "Skirt", Vector3.new(61.6, 0.7, 0.14), CFrame.new(0, 0.35, BACK + 0.07), TRIM, M.Wood, NOHIT)
+	box(outside, "Skirt", Vector3.new(0.14, 0.7, 41.6), CFrame.new(WEST - 0.07, 0.35, 0), TRIM, M.Wood, NOHIT)
+	box(outside, "Skirt", Vector3.new(0.14, 0.7, 41.6), CFrame.new(EAST + 0.07, 0.35, 0), TRIM, M.Wood, NOHIT)
+
+	-- Roof edges: fascia and gutters on the eaves, rake boards up the gables, a cap on the ridge.
+	-- The roof slabs run from the eaves (z = ±22, y ≈ 12.4) up to the ridge (z = 0, y ≈ 21.3).
+	local roofTrim = Build.Folder("RoofTrim", house)
+	local gutterProps = props(roofTrim, "Downspout", GUTTER, M.Metal, NOHIT)
+	for _, side in { -1, 1 } do
+		box(roofTrim, "Fascia", Vector3.new(64.4, 0.9, 0.16), CFrame.new(0, 12.2, side * 22.22), TRIM, M.Wood)
+		box(roofTrim, "Gutter", Vector3.new(64.4, 0.42, 0.5), CFrame.new(0, 11.85, side * 22.55), GUTTER, M.Metal, NOHIT)
+		for _, x in { -29.7, 29.7 } do
+			local wallZ = side * 20.95
+			Build.Rod(Vector3.new(x, 0.55, wallZ), Vector3.new(x, 11.05, wallZ), 0.38, gutterProps)
+			Build.Rod(Vector3.new(x, 11.0, wallZ), Vector3.new(x, 11.8, side * 22.45), 0.36, gutterProps)
+			Build.Rod(Vector3.new(x, 0.65, wallZ), Vector3.new(x, 0.25, side * 21.9), 0.36, gutterProps)
+			box(roofTrim, "SplashBlock", Vector3.new(0.8, 0.12, 1.4), CFrame.new(x, 0.06, side * 22.5), Color3.fromRGB(150, 146, 140), M.Concrete, NOHIT)
+		end
+	end
+	for _, x in { -32.1, 32.1 } do
+		local eaveF = Vector3.new(x, 12.4, -22.05)
+		local ridge = Vector3.new(x, 20.95, 0)
+		local eaveB = Vector3.new(x, 12.4, 22.05)
+		Build.Strut(eaveF, ridge, 0.22, 1.0, props(roofTrim, "RakeBoard", TRIM, M.Wood))
+		Build.Strut(ridge, eaveB, 0.22, 1.0, props(roofTrim, "RakeBoard", TRIM, M.Wood))
+	end
+	box(roofTrim, "RidgeCap", Vector3.new(64.4, 0.62, 0.62), CFrame.new(0, 21.28, 0) * CFrame.Angles(math.rad(45), 0, 0), Color3.fromRGB(54, 50, 48), M.Slate)
+
+	-- Louvred vents high in each gable.
+	for _, side in { -1, 1 } do
+		local x = side * 30.98
+		box(roofTrim, "GableVent", Vector3.new(0.16, 2.2, 1.8), CFrame.new(x, 17.3, 0), TRIM, M.Wood)
+		for i = 0, 4 do
+			box(roofTrim, "Louvre", Vector3.new(0.1, 0.12, 1.4), CFrame.new(x + side * 0.08, 16.5 + i * 0.4, 0) * CFrame.Angles(0, 0, side * math.rad(-30)), Color3.fromRGB(40, 38, 36), nil, SOFT)
+		end
+	end
+
+	-- Chimney cap, clay flue pots, and the smoke the story lights.
+	local chimney = Build.Folder("ChimneyTop", house)
+	local brick = Color3.fromRGB(126, 72, 58)
+	box(chimney, "ChimneyCap", Vector3.new(3.6, 0.35, 6.6), CFrame.new(-32, 26.18, -8), Color3.fromRGB(140, 136, 130), M.Concrete)
+	box(chimney, "Corbel", Vector3.new(3.3, 0.4, 6.3), CFrame.new(-32, 25.6, -8), brick, M.Brick)
+	for _, z in { -9.3, -6.7 } do
+		upright(chimney, "FluePot", 0.9, 1.1, Vector3.new(-32, 26.35, z), Color3.fromRGB(150, 84, 60), M.Slate, {})
+	end
+	local vent = box(chimney, "SmokeVent", Vector3.one, CFrame.new(-32, 27.8, -8), Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false, CastShadow = false })
+	local smoke = Instance.new("Smoke")
+	smoke.Enabled = false
+	smoke.Color = Color3.fromRGB(84, 82, 80)
+	smoke.Opacity = 0.16
+	smoke.RiseVelocity = 4
+	smoke.Size = 3.5
+	smoke.Parent = vent
+
+	-- A bent TV antenna on the back slope, leaning a little after years of wind.
+	local antenna = Build.Folder("Antenna", house)
+	local base = Vector3.new(8, 19.3, 4.5)
+	local top = Vector3.new(8.5, 28.9, 4.3)
+	Build.Rod(base, top, 0.18, props(antenna, "Mast", Color3.fromRGB(150, 150, 146), M.Metal, NOHIT))
+	box(antenna, "Bracket", Vector3.new(0.7, 0.2, 0.7), CFrame.new(base + Vector3.new(0, 0.25, 0)), IRON, M.Metal, SOFT)
+	local boomY = top.Y - 0.35
+	local thin = props(antenna, "Element", Color3.fromRGB(170, 170, 166), M.Metal, SOFT)
+	Build.Rod(Vector3.new(top.X, boomY, top.Z - 2.6), Vector3.new(top.X, boomY, top.Z + 2.6), 0.1, thin)
+	for i = 0, 6 do
+		local z = top.Z - 2.4 + i * 0.8
+		local half = 1.7 - i * 0.16
+		-- A couple of the elements have bent down over the years.
+		local droop = if i == 2 then -0.5 elseif i == 5 then 0.35 else 0
+		Build.Rod(Vector3.new(top.X - half, boomY + droop, z), Vector3.new(top.X + half, boomY, z), 0.06, thin)
+	end
+	local wire = props(antenna, "GuyWire", Color3.fromRGB(90, 90, 90), M.Metal, SOFT)
+	local guyTop = base:Lerp(top, 0.7)
+	for _, foot in { Vector3.new(4.5, 18.95, 6), Vector3.new(11.5, 18.95, 6), Vector3.new(8, 20.85, 1) } do
+		Build.Rod(guyTop, foot, 0.05, wire)
+	end
+	-- Coax down the roof and over the back eave.
+	Build.Rod(base + Vector3.new(0.15, 0.35, 0), Vector3.new(8.15, 12.9, 21.9), 0.07, props(antenna, "Coax", Color3.fromRGB(24, 24, 24), M.Plastic, SOFT))
+
+	-- Storm cellar bulkhead against the back wall, padlocked.
+	local cellar = Build.Folder("CellarDoors", house)
+	box(cellar, "Curb", Vector3.new(4.8, 0.6, 4.2), CFrame.new(23, 0.3, 22.8), Color3.fromRGB(140, 136, 130), M.Concrete)
+	for _, side in { -1, 1 } do
+		-- WedgeParts are tall at +Z; turn them so the tall end sits against the house.
+		Build.Wedge({
+			Name = "CellarDoor",
+			Size = Vector3.new(2.15, 2.0, 3.9),
+			CFrame = CFrame.new(23 + side * 1.1, 1.6, 22.75) * CFrame.Angles(0, math.pi, 0),
+			Color = Color3.fromRGB(70, 84, 78),
+			Material = M.CorrodedMetal,
+			Parent = cellar,
+		})
+		box(cellar, "Handle", Vector3.new(0.12, 0.12, 0.7), CFrame.new(23 + side * 0.45, 1.6, 22.75) * CFrame.Angles(math.rad(27), 0, 0) * CFrame.new(0, 0.1, 0), IRON, M.Metal, SOFT)
+	end
+	box(cellar, "Hasp", Vector3.new(0.5, 0.08, 0.3), CFrame.new(23, 1.6, 22.4) * CFrame.Angles(math.rad(27), 0, 0) * CFrame.new(0, 0.06, 0), IRON, M.Metal, SOFT)
+	box(cellar, "Padlock", Vector3.new(0.3, 0.38, 0.14), CFrame.new(23, 1.6, 22.55) * CFrame.Angles(math.rad(27), 0, 0) * CFrame.new(0, 0.2, 0), BRASS, M.Metal, SOFT)
+
+	-- Spigot and a coiled hose by the side door.
+	local hose = Build.Folder("Hose", house)
+	box(hose, "Spigot", Vector3.new(0.3, 0.25, 0.25), CFrame.new(30.85, 1.5, -3.4), BRASS, M.Metal, SOFT)
+	box(hose, "HoseHanger", Vector3.new(0.4, 0.3, 0.6), CFrame.new(30.9, 2.7, -3.4), IRON, M.Metal, SOFT)
+	for i = 0, 2 do
+		Build.Disc(CFrame.new(31.15 + i * 0.12, 2.15, -3.4) * CFrame.Angles(0, 0, math.rad(90)), 1.6 - i * 0.08, 0.18, props(hose, "HoseCoil", Color3.fromRGB(44, 92, 52), M.Rubber, NOHIT))
+	end
+	Build.Rod(Vector3.new(31.1, 1.45, -3.4), Vector3.new(31.6, 0.12, -2.4), 0.16, props(hose, "Hose", Color3.fromRGB(44, 92, 52), M.Rubber, SOFT))
+
+	return smoke
+end
+
+-- Interior ------------------------------------------------------------------------------------------
+
+local function livingRoom(f: Instance)
+	local fabric = Color3.fromRGB(104, 74, 64)
+	-- Couch cushions (the couch base is x -22..-19, top at FLOOR + 1.6).
+	for _, z in { -9.75, -6.25 } do
+		box(f, "SeatCushion", Vector3.new(2.6, 0.38, 3.35), CFrame.new(-20.85, FLOOR + 1.79, z), fabric, M.Fabric)
+		box(f, "BackCushion", Vector3.new(0.55, 1.3, 3.35), CFrame.new(-19.25, FLOOR + 2.6, z) * CFrame.Angles(0, 0, math.rad(-8)), fabric, M.Fabric, NOHIT)
+	end
+	box(f, "ThrowPillow", Vector3.new(0.4, 1.0, 1.0), CFrame.new(-19.9, FLOOR + 2.55, -11.0) * CFrame.Angles(math.rad(18), 0, math.rad(-12)), Color3.fromRGB(170, 140, 80), M.Fabric, NOHIT)
+
+	-- Side table with a lamp at the couch's south end (the lamp's bulb died years ago).
+	box(f, "SideTable", Vector3.new(1.6, 0.18, 1.6), CFrame.new(-20.4, FLOOR + 2.0, -13.4), DARK_WOOD, M.Wood)
+	for _, o in { Vector2.new(-0.65, -0.65), Vector2.new(0.65, -0.65), Vector2.new(-0.65, 0.65), Vector2.new(0.65, 0.65) } do
+		box(f, "SideTableLeg", Vector3.new(0.16, 1.9, 0.16), CFrame.new(-20.4 + o.X, FLOOR + 0.95, -13.4 + o.Y), DARK_WOOD, M.Wood, NOHIT)
+	end
+	upright(f, "LampBase", 0.5, 0.9, Vector3.new(-20.4, FLOOR + 2.09, -13.5), Color3.fromRGB(120, 140, 130), M.Glass)
+	upright(f, "LampShade", 1.0, 0.7, Vector3.new(-20.4, FLOOR + 2.95, -13.5), Color3.fromRGB(226, 212, 180), M.Fabric)
+	clutter(f, "Remote", Vector3.new(0.25, 0.08, 0.6), CFrame.new(-20.0, FLOOR + 2.13, -13.0) * CFrame.Angles(0, math.rad(25), 0), Color3.fromRGB(28, 28, 28))
+
+	-- Floor lamp beside the armchair.
+	upright(f, "FloorLampBase", 1.0, 0.15, Vector3.new(-5.0, FLOOR, -16.8), IRON, M.Metal, {})
+	upright(f, "FloorLampPole", 0.14, 5.3, Vector3.new(-5.0, FLOOR + 0.15, -16.8), BRASS, M.Metal)
+	upright(f, "FloorLampShade", 1.4, 1.1, Vector3.new(-5.0, FLOOR + 5.2, -16.8), Color3.fromRGB(214, 196, 160), M.Fabric)
+
+	-- Coat rack inside the front door.
+	local rack = Vector3.new(-16.3, FLOOR, -18.7)
+	upright(f, "CoatRackBase", 1.2, 0.15, rack, DARK_WOOD, M.Wood, {})
+	upright(f, "CoatRackPole", 0.22, 6.2, rack + Vector3.new(0, 0.15, 0), DARK_WOOD, M.Wood, {})
+	for i = 0, 3 do
+		local a = i * math.pi / 2 + math.pi / 4
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		Build.Rod(rack + Vector3.new(0, 5.9, 0), rack + Vector3.new(0, 6.25, 0) + dir * 0.6, 0.08, props(f, "Peg", DARK_WOOD, M.Wood, SOFT))
+	end
+	clutter(f, "Coat", Vector3.new(1.3, 2.8, 0.5), CFrame.new(rack + Vector3.new(0.45, 4.7, 0.25)) * CFrame.Angles(0, math.rad(-35), math.rad(4)), Color3.fromRGB(70, 82, 60), M.Fabric)
+	upright(f, "Hat", 0.9, 0.1, rack + Vector3.new(-0.35, 6.3, -0.35), Color3.fromRGB(110, 86, 60), M.Fabric)
+	upright(f, "HatCrown", 0.55, 0.4, rack + Vector3.new(-0.35, 6.4, -0.35), Color3.fromRGB(110, 86, 60), M.Fabric)
+
+	-- Rabbit ears on the TV, a VCR in the stand and a stack of tapes.
+	box(f, "AntennaBase", Vector3.new(0.9, 0.22, 0.6), CFrame.new(-25, FLOOR + 4.91, -18.9), IRON, nil, NOHIT)
+	local ear = props(f, "RabbitEar", Color3.fromRGB(190, 190, 186), M.Metal, SOFT)
+	Build.Rod(Vector3.new(-25.1, FLOOR + 5.0, -18.9), Vector3.new(-26.3, FLOOR + 7.0, -18.6), 0.05, ear)
+	Build.Rod(Vector3.new(-24.9, FLOOR + 5.0, -18.9), Vector3.new(-23.6, FLOOR + 6.9, -19.3), 0.05, ear)
+	box(f, "VCR", Vector3.new(2.6, 0.5, 0.3), CFrame.new(-25, FLOOR + 1.35, -17.65), Color3.fromRGB(26, 26, 28), nil, NOHIT)
+	clutter(f, "VCRSlot", Vector3.new(1.0, 0.08, 0.02), CFrame.new(-25.5, FLOOR + 1.42, -17.49), Color3.fromRGB(10, 10, 10))
+	clutter(f, "VCRClock", Vector3.new(0.5, 0.14, 0.02), CFrame.new(-24.3, FLOOR + 1.4, -17.49), Color3.fromRGB(30, 70, 40), M.Glass)
+	for i = 0, 2 do
+		clutter(f, "Tape", Vector3.new(0.75, 0.22, 1.3), CFrame.new(-22.6, FLOOR + 0.11 + i * 0.22, -18.9) * CFrame.Angles(0, math.rad(i * 11 - 8), 0), Color3.fromRGB(22, 22, 24))
+	end
+
+	-- Mantel: candlesticks, a clock and a picture on the chimney breast. The mantel's front ledge
+	-- (x -26.5..-25.8) is where things sit; the matches are on it too, so nothing here takes a ray.
+	for _, z in { -11.2, -4.8 } do
+		upright(f, "Candlestick", 0.32, 0.7, Vector3.new(-26.15, FLOOR + 8.775, z), BRASS, M.Metal)
+		upright(f, "Candle", 0.18, 0.6, Vector3.new(-26.15, FLOOR + 9.475, z), Color3.fromRGB(236, 230, 210))
+	end
+	clutter(f, "MantelClock", Vector3.new(0.6, 0.8, 1.3), CFrame.new(-26.2, FLOOR + 9.18, -8.6), DARK_WOOD, M.Wood)
+	clutter(f, "MantelClockFace", Vector3.new(0.04, 0.5, 0.5), CFrame.new(-25.88, FLOOR + 9.2, -8.6), Color3.fromRGB(230, 222, 200))
+	clutter(f, "PictureFrame", Vector3.new(0.12, 1.5, 2.8), CFrame.new(-26.44, FLOOR + 10.1, -8), DARK_WOOD, M.Wood)
+	clutter(f, "Picture", Vector3.new(0.05, 1.15, 2.45), CFrame.new(-26.36, FLOOR + 10.1, -8), Color3.fromRGB(96, 110, 84))
+	clutter(f, "PictureSky", Vector3.new(0.05, 0.45, 2.45), CFrame.new(-26.33, FLOOR + 10.45, -8), Color3.fromRGB(150, 160, 170))
+
+	-- Curtain rod and an interior sill for the living window.
+	Build.Rod(Vector3.new(-27.9, FLOOR + 8.95, -19.25), Vector3.new(-20.1, FLOOR + 8.95, -19.25), 0.12, props(f, "CurtainRod", BRASS, M.Metal, SOFT))
+	clutter(f, "InnerSill", Vector3.new(6.2, 0.18, 0.5), CFrame.new(-24, FLOOR + 2.91, -19.3), Color3.fromRGB(226, 222, 210), M.Wood)
+end
+
+local function kitchen(f: Instance)
+	local cab = Color3.fromRGB(150, 118, 84)
+	local door = Color3.fromRGB(164, 130, 94)
+	-- Upper cabinets either side of the window (the window is x 13.5..18.5, the fridge from 26.7).
+	for _, run in { { From = 3.2, To = 12.7, Doors = 4 }, { From = 19.3, To = 26.4, Doors = 3 } } do
+		local width = run.To - run.From
+		local cx = (run.From + run.To) / 2
+		box(f, "UpperCabinet", Vector3.new(width, 3.4, 1.3), CFrame.new(cx, FLOOR + 8.4, -18.85), cab, M.Wood)
+		box(f, "CabinetCrown", Vector3.new(width + 0.2, 0.25, 1.5), CFrame.new(cx, FLOOR + 10.2, -18.8), cab, M.Wood, NOHIT)
+		local dw = width / run.Doors
+		for i = 0, run.Doors - 1 do
+			local x = run.From + dw * (i + 0.5)
+			clutter(f, "CabinetDoor", Vector3.new(dw - 0.18, 3.0, 0.08), CFrame.new(x, FLOOR + 8.4, -18.17), door, M.Wood)
+			local handleX = if i % 2 == 0 then x + dw / 2 - 0.35 else x - dw / 2 + 0.35
+			clutter(f, "CabinetKnob", Vector3.new(0.14, 0.14, 0.12), CFrame.new(handleX, FLOOR + 7.2, -18.08), BRASS, M.Metal)
+		end
+	end
+	-- Range hood over the stove.
+	box(f, "RangeHood", Vector3.new(3.2, 0.7, 1.7), CFrame.new(9, FLOOR + 6.45, -18.75), Color3.fromRGB(200, 198, 190), M.Metal, NOHIT)
+	-- Faucet over the sink.
+	local chrome = props(f, "Faucet", Color3.fromRGB(190, 192, 196), M.Metal, SOFT)
+	Build.Rod(Vector3.new(16, FLOOR + 3.6, -19.35), Vector3.new(16, FLOOR + 4.55, -19.35), 0.18, chrome)
+	Build.Rod(Vector3.new(16, FLOOR + 4.5, -19.35), Vector3.new(16, FLOOR + 4.5, -18.75), 0.14, chrome)
+	for _, x in { 15.4, 16.6 } do
+		upright(f, "FaucetKnob", 0.22, 0.16, Vector3.new(x, FLOOR + 3.64, -19.3), Color3.fromRGB(190, 192, 196), M.Metal)
+	end
+	-- Toaster, a kettle on the back burner, a towel on the oven handle.
+	box(f, "Toaster", Vector3.new(1.2, 0.9, 0.75), CFrame.new(11.4, FLOOR + 4.1, -19.0), Color3.fromRGB(196, 196, 200), M.Metal, NOHIT)
+	for _, x in { 11.15, 11.65 } do
+		clutter(f, "ToasterSlot", Vector3.new(0.14, 0.02, 0.55), CFrame.new(x, FLOOR + 4.56, -19.0), Color3.fromRGB(20, 20, 20))
+	end
+	upright(f, "Kettle", 0.85, 0.75, Vector3.new(9.7, FLOOR + 3.72, -19.15), Color3.fromRGB(150, 40, 36), M.Metal)
+	Build.Rod(Vector3.new(9.4, FLOOR + 4.55, -19.15), Vector3.new(10.0, FLOOR + 4.55, -19.15), 0.08, props(f, "KettleHandle", IRON, M.Metal, SOFT))
+	Build.Rod(Vector3.new(9.7, FLOOR + 4.1, -18.8), Vector3.new(9.7, FLOOR + 4.35, -18.45), 0.12, props(f, "KettleSpout", Color3.fromRGB(150, 40, 36), M.Metal, SOFT))
+	clutter(f, "OvenHandle", Vector3.new(2.4, 0.1, 0.1), CFrame.new(9, FLOOR + 2.9, -17.25), Color3.fromRGB(180, 180, 180), M.Metal)
+	clutter(f, "DishTowel", Vector3.new(0.8, 1.1, 0.06), CFrame.new(9.4, FLOOR + 2.4, -17.2), Color3.fromRGB(200, 196, 180), M.Fabric)
+	clutter(f, "TowelStripe", Vector3.new(0.8, 0.12, 0.1), CFrame.new(9.4, FLOOR + 2.2, -17.2), Color3.fromRGB(160, 50, 44), M.Fabric)
+
+	-- Table: salt and pepper, a mug, a fruit bowl (the dinner plate lands in the middle later).
+	upright(f, "Salt", 0.22, 0.42, Vector3.new(17.7, FLOOR + 3.0, -11.3), Color3.fromRGB(236, 236, 236), M.Glass)
+	upright(f, "Pepper", 0.22, 0.42, Vector3.new(18.0, FLOOR + 3.0, -11.3), Color3.fromRGB(60, 56, 52), M.Glass)
+	upright(f, "Mug", 0.45, 0.5, Vector3.new(14.2, FLOOR + 3.0, -11.1), Color3.fromRGB(70, 96, 130))
+	upright(f, "FruitBowl", 1.3, 0.35, Vector3.new(17.4, FLOOR + 3.0, -8.9), Color3.fromRGB(170, 150, 120), M.Wood)
+	local fruit = { Color3.fromRGB(170, 30, 30), Color3.fromRGB(190, 160, 40), Color3.fromRGB(150, 30, 26) }
+	for i, c in fruit do
+		Build.Ball(Vector3.new(17.4 + (i - 2) * 0.35, FLOOR + 3.45, -8.9 + (i % 2) * 0.2), 0.42, props(f, "Apple", c, M.SmoothPlastic, SOFT))
+	end
+
+	-- October 2006 on the wall by the pantry.
+	local cal = clutter(f, "Calendar", Vector3.new(1.6, 2.3, 0.04), CFrame.new(17.6, FLOOR + 6.0, -0.27), Color3.fromRGB(236, 232, 222), M.SmoothPlastic)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.CanvasSize = Vector2.new(160, 230)
+	gui.LightInfluence = 1
+	gui.Parent = cal
+	local photo = Instance.new("Frame")
+	photo.Size = UDim2.fromScale(0.9, 0.38)
+	photo.Position = UDim2.fromScale(0.05, 0.04)
+	photo.BackgroundColor3 = Color3.fromRGB(176, 96, 44)
+	photo.BorderSizePixel = 0
+	photo.Parent = gui
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.fromScale(0.9, 0.12)
+	title.Position = UDim2.fromScale(0.05, 0.44)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.Garamond
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(40, 36, 32)
+	title.Text = "OCTOBER 2006"
+	title.Parent = gui
+	local grid = Instance.new("Frame")
+	grid.Size = UDim2.fromScale(0.9, 0.38)
+	grid.Position = UDim2.fromScale(0.05, 0.58)
+	grid.BackgroundTransparency = 1
+	grid.Parent = gui
+	local layout = Instance.new("UIGridLayout")
+	layout.CellSize = UDim2.fromScale(1 / 7 - 0.01, 1 / 5 - 0.02)
+	layout.CellPadding = UDim2.fromScale(0.01, 0.02)
+	layout.Parent = grid
+	for day = 1, 31 do
+		local cell = Instance.new("TextLabel")
+		cell.BackgroundTransparency = 1
+		cell.Font = Enum.Font.Garamond
+		cell.TextScaled = true
+		cell.TextColor3 = if day == 13 then Color3.fromRGB(170, 30, 30) else Color3.fromRGB(70, 66, 60)
+		cell.Text = tostring(day)
+		cell.LayoutOrder = day
+		cell.Parent = grid
+	end
+end
+
+local function hallway(f: Instance)
+	box(f, "HallRunner", Vector3.new(44, 0.05, 2.4), CFrame.new(0, FLOOR + 0.03, 3), Color3.fromRGB(96, 44, 40), M.Fabric, { CanCollide = false })
+	box(f, "RunnerBorder", Vector3.new(44.4, 0.04, 2.8), CFrame.new(0, FLOOR + 0.02, 3), Color3.fromRGB(160, 132, 84), M.Fabric, { CanCollide = false, CanQuery = false })
+
+	-- Hall table: a vase of dried flowers and a bowl for keys.
+	upright(f, "Vase", 0.55, 1.1, Vector3.new(-28.6, FLOOR + 2.6, 1.6), Color3.fromRGB(70, 96, 110), M.Glass)
+	for i = 0, 4 do
+		local a = i * 1.3
+		Build.Rod(Vector3.new(-28.6, FLOOR + 3.5, 1.6), Vector3.new(-28.6 + math.cos(a) * 0.5, FLOOR + 5.0 + (i % 2) * 0.3, 1.6 + math.sin(a) * 0.5), 0.05, props(f, "DriedStem", Color3.fromRGB(150, 120, 70), M.Wood, SOFT))
+	end
+	upright(f, "KeyBowl", 0.9, 0.2, Vector3.new(-28.5, FLOOR + 2.6, 4.0), Color3.fromRGB(110, 70, 50))
+
+	-- The wall clock gets a pendulum case and a pendulum that swings (client/Ambient).
+	clutter(f, "ClockFace", Vector3.new(1.1, 1.1, 0.04), CFrame.new(6, FLOOR + 7, 5.53), Color3.fromRGB(246, 240, 224))
+	clutter(f, "HourHand", Vector3.new(0.07, 0.34, 0.02), CFrame.new(6, FLOOR + 7, 5.5) * CFrame.Angles(0, 0, math.rad(55)) * CFrame.new(0, 0.15, 0), IRON)
+	clutter(f, "MinuteHand", Vector3.new(0.05, 0.48, 0.02), CFrame.new(6, FLOOR + 7, 5.49) * CFrame.Angles(0, 0, math.rad(-60)) * CFrame.new(0, 0.22, 0), IRON)
+	clutter(f, "PendulumCase", Vector3.new(1.0, 1.8, 0.16), CFrame.new(6, FLOOR + 5.38, 5.67), DARK_WOOD, M.Wood)
+	local pendulum = Build.Model("Pendulum", f)
+	-- Sway turns about the pivot's local X; point that along the wall's normal so it swings sideways.
+	local pivotCF = CFrame.new(6, FLOOR + 6.15, 5.52) * CFrame.Angles(0, math.rad(90), 0)
+	local pivot = box(pendulum, "Pivot", Vector3.one * 0.1, pivotCF, Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+	pendulum.PrimaryPart = pivot
+	clutter(pendulum, "PendulumRod", Vector3.new(0.05, 1.1, 0.03), CFrame.new(6, FLOOR + 5.6, 5.52), BRASS, M.Metal)
+	Build.Disc(CFrame.new(6, FLOOR + 5.0, 5.52) * CFrame.Angles(math.rad(90), 0, 0), 0.42, 0.05, props(pendulum, "Bob", BRASS, M.Metal, SOFT))
+	pendulum:SetAttribute("Steady", true) -- indoors: the wind doesn't touch it
+	Build.Animate(pendulum, "Sway", math.pi, 0.22)
+end
+
+local function bathroom(f: Instance)
+	local porcelain = Color3.fromRGB(236, 236, 232)
+	box(f, "ToiletTank", Vector3.new(1.9, 1.5, 0.6), CFrame.new(2.6, FLOOR + 2.55, 19.2), porcelain, nil, NOHIT)
+	box(f, "ToiletLid", Vector3.new(2.0, 0.12, 0.7), CFrame.new(2.6, FLOOR + 3.36, 19.2), porcelain, nil, NOHIT)
+	box(f, "ToiletSeat", Vector3.new(1.5, 0.1, 1.8), CFrame.new(2.6, FLOOR + 1.86, 18.3), Color3.fromRGB(226, 222, 214), nil, NOHIT)
+	upright(f, "PaperHolder", 0.45, 0.45, Vector3.new(3.55, FLOOR + 2.3, 16.8), Color3.fromRGB(246, 246, 246), M.Fabric)
+	-- Shower curtain, half drawn, on a rod over the tub's open side.
+	Build.Rod(Vector3.new(-4.0, FLOOR + 7.8, 12.9), Vector3.new(-4.0, FLOOR + 7.8, 19.5), 0.1, props(f, "CurtainRod", Color3.fromRGB(190, 192, 196), M.Metal, SOFT))
+	box(f, "ShowerCurtain", Vector3.new(0.08, 5.6, 2.8), CFrame.new(-4.0, FLOOR + 4.95, 18.1), Color3.fromRGB(196, 210, 206), M.Fabric, NOHIT)
+	for i = 0, 3 do
+		clutter(f, "CurtainFold", Vector3.new(0.14, 5.6, 0.2), CFrame.new(-4.0, FLOOR + 4.95, 16.85 + i * 0.75), Color3.fromRGB(180, 196, 192), M.Fabric)
+	end
+	-- Towel bar on the east wall, a bath mat, the medicine cabinet frame round the mirror.
+	Build.Rod(Vector3.new(3.68, FLOOR + 5.0, 10.6), Vector3.new(3.68, FLOOR + 5.0, 12.4), 0.1, props(f, "TowelBar", Color3.fromRGB(190, 192, 196), M.Metal, SOFT))
+	clutter(f, "Towel", Vector3.new(0.12, 2.0, 1.6), CFrame.new(3.62, FLOOR + 4.05, 11.5), Color3.fromRGB(130, 150, 120), M.Fabric)
+	box(f, "BathMat", Vector3.new(1.6, 0.04, 2.6), CFrame.new(-3.1, FLOOR + 0.03, 15.6), Color3.fromRGB(150, 170, 160), M.Fabric, { CanCollide = false, CanQuery = false })
+	clutter(f, "MirrorFrame", Vector3.new(2.6, 3.0, 0.08), CFrame.new(-0.5, FLOOR + 5.4, 19.47), Color3.fromRGB(226, 222, 214))
+	upright(f, "Toothbrushes", 0.3, 0.45, Vector3.new(0.3, FLOOR + 3.0, 19.3), Color3.fromRGB(200, 220, 230), M.Glass)
+end
+
+local function rockingChair(parent: Instance, seat: CFrame, colour: Color3)
+	local chair = Build.Model("RockingChair", parent)
+	local function at(x: number, y: number, z: number): CFrame
+		return seat * CFrame.new(x, y, z)
+	end
+	box(chair, "Seat", Vector3.new(1.8, 0.2, 1.7), at(0, 1.6, 0), colour, M.Wood)
+	box(chair, "Cushion", Vector3.new(1.6, 0.2, 1.5), at(0, 1.8, 0), Color3.fromRGB(150, 110, 120), M.Fabric, NOHIT)
+	for _, x in { -0.55, -0.18, 0.18, 0.55 } do
+		box(chair, "Spindle", Vector3.new(0.12, 2.2, 0.12), at(x, 2.9, 0.85) * CFrame.Angles(math.rad(-10), 0, 0), colour, M.Wood, NOHIT)
+	end
+	box(chair, "TopRail", Vector3.new(1.9, 0.3, 0.15), at(0, 4.05, 1.05), colour, M.Wood, NOHIT)
+	for _, side in { -1, 1 } do
+		box(chair, "BackPost", Vector3.new(0.18, 3.2, 0.18), at(side * 0.88, 2.4, 0.85) * CFrame.Angles(math.rad(-10), 0, 0), colour, M.Wood, NOHIT)
+		box(chair, "FrontLeg", Vector3.new(0.18, 1.5, 0.18), at(side * 0.85, 0.85, -0.75), colour, M.Wood, NOHIT)
+		box(chair, "Arm", Vector3.new(0.2, 0.12, 1.8), at(side * 0.92, 2.5, 0), colour, M.Wood, NOHIT)
+		box(chair, "ArmPost", Vector3.new(0.12, 0.8, 0.12), at(side * 0.92, 2.0, -0.75), colour, M.Wood, NOHIT)
+		-- Rockers: a flat middle and two ends tipped up, which reads as a curve.
+		box(chair, "Rocker", Vector3.new(0.15, 0.2, 1.6), at(side * 0.85, 0.1, 0), colour, M.Wood, NOHIT)
+		for _, e in { -1, 1 } do
+			box(chair, "Rocker", Vector3.new(0.15, 0.2, 0.9), at(side * 0.85, 0.2, e * 1.2) * CFrame.Angles(e * math.rad(14), 0, 0), colour, M.Wood, NOHIT)
+		end
+	end
+	-- An afghan thrown over the back.
+	box(chair, "Afghan", Vector3.new(1.7, 1.4, 0.12), at(0, 3.3, 1.02) * CFrame.Angles(math.rad(-10), 0, 0), Color3.fromRGB(120, 140, 110), M.Fabric, NOHIT)
+end
+
+local function bedrooms(f: Instance)
+	-- Footboards, kept below the mattress tops so the beds can still be looked at and used.
+	for _, bed in { { X = -12.5, W = 5 }, { X = 22, W = 6 } } do
+		box(f, "Footboard", Vector3.new(bed.W + 0.2, 2.2, 0.4), CFrame.new(bed.X, FLOOR + 1.1, 12.8), DARK_WOOD, M.Wood)
+		for _, side in { -1, 1 } do
+			upright(f, "BedPost", 0.35, 2.6, Vector3.new(bed.X + side * (bed.W / 2 + 0.05), FLOOR, 12.8), DARK_WOOD, M.Wood)
+		end
+	end
+
+	-- Guest room: a chair, a picture over the bed, an interior sill.
+	local chairCF = CFrame.lookAt(Vector3.new(-9.6, FLOOR, 8.6), Vector3.new(-13, FLOOR, 10))
+	box(f, "GuestChairSeat", Vector3.new(1.6, 0.2, 1.6), chairCF * CFrame.new(0, 1.7, 0), WOOD, M.Wood)
+	box(f, "GuestChairBack", Vector3.new(1.6, 2.0, 0.18), chairCF * CFrame.new(0, 2.8, 0.75), WOOD, M.Wood, NOHIT)
+	for _, o in { Vector2.new(-0.65, -0.65), Vector2.new(0.65, -0.65), Vector2.new(-0.65, 0.65), Vector2.new(0.65, 0.65) } do
+		box(f, "GuestChairLeg", Vector3.new(0.14, 1.6, 0.14), chairCF * CFrame.new(o.X, 0.8, o.Y), WOOD, M.Wood, NOHIT)
+	end
+	clutter(f, "Sweater", Vector3.new(1.3, 0.2, 1.1), chairCF * CFrame.new(0, 1.9, 0) * CFrame.Angles(0, math.rad(20), 0), Color3.fromRGB(80, 96, 130), M.Fabric)
+	clutter(f, "GuestPictureFrame", Vector3.new(2.4, 1.8, 0.1), CFrame.new(-12.5, FLOOR + 7.2, 19.44), DARK_WOOD, M.Wood)
+	clutter(f, "GuestPicture", Vector3.new(2.0, 1.4, 0.05), CFrame.new(-12.5, FLOOR + 7.2, 19.38), Color3.fromRGB(130, 120, 92))
+	clutter(f, "InnerSill", Vector3.new(6.2, 0.18, 0.5), CFrame.new(-22, FLOOR + 2.91, 19.3), Color3.fromRGB(226, 222, 210), M.Wood)
+
+	-- Gran's room: her nightstand, a sampler over the bed, the rocking chair facing the door.
+	box(f, "GranNightstand", Vector3.new(2, 2.2, 2), CFrame.new(17.6, FLOOR + 1.1, 18.6), WOOD, M.Wood)
+	upright(f, "GranLampBase", 0.5, 0.8, Vector3.new(17.3, FLOOR + 2.2, 19.0), Color3.fromRGB(200, 180, 150), M.Glass)
+	upright(f, "GranLampShade", 0.95, 0.65, Vector3.new(17.3, FLOOR + 2.95, 19.0), Color3.fromRGB(236, 220, 196), M.Fabric)
+	clutter(f, "Bible", Vector3.new(0.8, 0.22, 1.1), CFrame.new(17.9, FLOOR + 2.31, 18.2) * CFrame.Angles(0, math.rad(12), 0), Color3.fromRGB(40, 30, 30), M.Fabric)
+	clutter(f, "Glasses", Vector3.new(0.5, 0.06, 0.18), CFrame.new(17.9, FLOOR + 2.45, 18.2), Color3.fromRGB(160, 130, 70), M.Metal)
+	upright(f, "WaterGlass", 0.25, 0.45, Vector3.new(18.3, FLOOR + 2.2, 19.1), Color3.fromRGB(200, 220, 230), M.Glass, { CanCollide = false, CanQuery = false, Transparency = 0.4 })
+	clutter(f, "SamplerFrame", Vector3.new(2.2, 1.6, 0.1), CFrame.new(22, FLOOR + 7.4, 19.44), DARK_WOOD, M.Wood)
+	local sampler = clutter(f, "Sampler", Vector3.new(1.9, 1.3, 0.05), CFrame.new(22, FLOOR + 7.4, 19.38), Color3.fromRGB(232, 222, 196), M.Fabric)
+	-- SurfaceGui's Front face is the part's -Z side, which faces into the room.
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.CanvasSize = Vector2.new(190, 130)
+	gui.LightInfluence = 1
+	gui.Parent = sampler
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(0.9, 0.8)
+	text.Position = UDim2.fromScale(0.05, 0.1)
+	text.BackgroundTransparency = 1
+	text.Font = Enum.Font.Garamond
+	text.TextScaled = true
+	text.TextColor3 = Color3.fromRGB(120, 40, 44)
+	text.Text = "BLESS THIS HOME"
+	text.Parent = gui
+
+	rockingChair(f, CFrame.lookAt(Vector3.new(27.0, FLOOR, 9.8), Vector3.new(16, FLOOR, 6)), Color3.fromRGB(96, 70, 48))
+	-- Knitting basket beside it.
+	upright(f, "Basket", 1.2, 0.8, Vector3.new(28.4, FLOOR, 12.0), Color3.fromRGB(150, 120, 80), M.Fabric)
+	Build.Ball(Vector3.new(28.2, FLOOR + 0.95, 11.9), 0.55, props(f, "Yarn", Color3.fromRGB(170, 50, 60), M.Fabric, SOFT))
+	Build.Ball(Vector3.new(28.6, FLOOR + 0.9, 12.2), 0.5, props(f, "Yarn", Color3.fromRGB(80, 110, 150), M.Fabric, SOFT))
+	Build.Rod(Vector3.new(28.3, FLOOR + 0.9, 11.7), Vector3.new(28.9, FLOOR + 1.6, 11.5), 0.05, props(f, "KnittingNeedle", Color3.fromRGB(200, 200, 200), M.Metal, SOFT))
+end
+
+function HouseDetail.Build(map: Instance, refs: { [string]: any })
+	local house = map:FindFirstChild("House")
+	assert(house, "HouseDetail.Build needs House.Build to run first")
+	local furniture = house:FindFirstChild("Furniture") :: Instance
+	local detail = Build.Folder("Detail", furniture)
+
+	refs.ChimneySmoke = exterior(house)
+	livingRoom(detail)
+	kitchen(detail)
+	hallway(detail)
+	bathroom(detail)
+	bedrooms(detail)
+end
+
+return HouseDetail
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="20">
+          <Properties>
+            <string name="Name">Nature</string>
+            <string name="Source"><![CDATA[--!strict
+-- Trees, bushes, the cornfield and the pond's edge. All built once into workspace.Scenery:
+-- nothing here changes during the story.
+--
+-- Placement rules that matter for gameplay:
+--   * no trees in the farmyard, on the stalker's routes, or between the house and the road
+--     (you have to be able to see the truck at the end of the driveway from the windows);
+--   * nothing solid in the line from the chicken coop to the figure in the trees (Chapter 1).
+
+local Build = require(script.Parent.Build)
+local Terrain = require(script.Parent.Terrain)
+
+local Nature = {}
+
+local M = Enum.Material
+
+local BARK = Color3.fromRGB(62, 48, 38)
+local DEAD_BARK = Color3.fromRGB(84, 76, 68)
+local PINE_DARK = Color3.fromRGB(30, 46, 34)
+local PINE_LIGHT = Color3.fromRGB(46, 62, 40)
+local AUTUMN = {
+	Color3.fromRGB(168, 72, 30), -- rust orange
+	Color3.fromRGB(196, 116, 38), -- pumpkin
+	Color3.fromRGB(186, 150, 52), -- gold
+	Color3.fromRGB(132, 50, 36), -- oak red
+	Color3.fromRGB(118, 104, 48), -- turning olive
+}
+
+local function trunkProps(parent: Instance, colour: Color3): { [string]: any }
+	return { Name = "Trunk", Color = colour, Material = M.Wood, Parent = parent }
+end
+
+local function leafProps(parent: Instance, colour: Color3, material: Enum.Material): { [string]: any }
+	return { Name = "Leaves", Color = colour, Material = material, CanCollide = false, Parent = parent }
+end
+
+-- Tree models -----------------------------------------------------------------------------------
+
+-- Tiered evergreen. `detail` false gives a cheap 3-part version for the far treeline.
+function Nature.Pine(parent: Instance, base: Vector3, rng: Random, detail: boolean)
+	local height = rng:NextNumber(20, 34)
+	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, height * 0.55, 0), rng:NextNumber(1.1, 1.7), trunkProps(parent, BARK))
+	local layers = if detail then 4 else 2
+	local copies = if detail then 2 else 1
+	local green = PINE_DARK:Lerp(PINE_LIGHT, rng:NextNumber())
+	local bottom = height * rng:NextNumber(0.2, 0.28)
+	local span = height - bottom
+	local width = height * rng:NextNumber(0.36, 0.44)
+	local spin = rng:NextNumber(0, math.pi)
+	for i = 0, layers - 1 do
+		local w = width * (1 - (i / layers) * 0.78)
+		local y = base.Y + bottom + (i + 0.5) * span / layers
+		for k = 0, copies - 1 do
+			Build.Part({
+				Name = "Needles",
+				Size = Vector3.new(w, span / layers * 1.25, w),
+				CFrame = CFrame.new(base.X, y, base.Z) * CFrame.Angles(0, spin + k * math.pi / 4 + i * 0.35, 0),
+				Color = green,
+				Material = M.Grass,
+				CanCollide = false,
+				Parent = parent,
+			})
+		end
+	end
+end
+
+-- Broadleaf tree in autumn colour. Some are half bare.
+function Nature.Autumn(parent: Instance, base: Vector3, rng: Random, scale: number?)
+	local height = rng:NextNumber(18, 28) * (scale or 1)
+	local top = base + Vector3.new(0, height * 0.62, 0)
+	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1.3, 2) * (scale or 1), trunkProps(parent, BARK))
+	local tips = { top }
+	for _ = 1, 3 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local from = base + Vector3.new(0, height * rng:NextNumber(0.35, 0.55), 0)
+		local reach = height * rng:NextNumber(0.18, 0.26)
+		local tip = from + Vector3.new(math.cos(a) * reach, height * rng:NextNumber(0.16, 0.28), math.sin(a) * reach)
+		Build.Rod(from, tip, rng:NextNumber(0.5, 0.8) * (scale or 1), trunkProps(parent, BARK))
+		table.insert(tips, tip)
+	end
+	local colour = AUTUMN[rng:NextInteger(1, #AUTUMN)]
+	local bare = rng:NextNumber() < 0.25
+	for _, tip in tips do
+		if not bare or rng:NextNumber() < 0.45 then
+			local d = height * rng:NextNumber(0.26, 0.36)
+			local shade = colour:Lerp(AUTUMN[rng:NextInteger(1, #AUTUMN)], rng:NextNumber(0, 0.35))
+			Build.Ball(tip + Vector3.new(0, d * 0.12, 0), d, leafProps(parent, shade, M.LeafyGrass))
+		end
+	end
+end
+
+-- Leafless, grey, crooked. The spooky ones.
+function Nature.Dead(parent: Instance, base: Vector3, rng: Random)
+	local height = rng:NextNumber(14, 24)
+	local top = base + Vector3.new(rng:NextNumber(-1, 1), height * 0.8, rng:NextNumber(-1, 1))
+	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1, 1.6), trunkProps(parent, DEAD_BARK))
+	for _ = 1, rng:NextInteger(3, 5) do
+		local from = base:Lerp(top, rng:NextNumber(0.4, 0.92))
+		local a = rng:NextNumber(0, math.pi * 2)
+		local len = height * rng:NextNumber(0.18, 0.32)
+		local tip = from + Vector3.new(math.cos(a) * len * 0.8, len * rng:NextNumber(0.3, 0.8), math.sin(a) * len * 0.8)
+		Build.Rod(from, tip, rng:NextNumber(0.3, 0.55), trunkProps(parent, DEAD_BARK))
+		if rng:NextNumber() < 0.5 then
+			local a2 = a + rng:NextNumber(-1, 1)
+			Build.Rod(tip, tip + Vector3.new(math.cos(a2) * len * 0.4, len * 0.35, math.sin(a2) * len * 0.4), 0.25, trunkProps(parent, DEAD_BARK))
+		end
+	end
+end
+
+function Nature.Bush(parent: Instance, base: Vector3, rng: Random, colour: Color3?)
+	local c = colour or Color3.fromRGB(52, 64, 40)
+	for _ = 1, rng:NextInteger(2, 3) do
+		local d = rng:NextNumber(2.2, 3.6)
+		local offset = Vector3.new(rng:NextNumber(-1.2, 1.2), d * 0.3, rng:NextNumber(-1.2, 1.2))
+		Build.Ball(base + offset, d, leafProps(parent, c:Lerp(Color3.fromRGB(110, 84, 46), rng:NextNumber(0, 0.4)), M.Grass))
+	end
+end
+
+-- The big oak in the front yard, with a tire swing that creaks in the wind.
+local function frontOak(parent: Instance, base: Vector3)
+	local oak = Build.Model("FrontOak", parent)
+	local rng = Random.new(31)
+	local bark = trunkProps(oak, Color3.fromRGB(58, 44, 34))
+	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, 14, 0), 3.2, bark)
+	local branches = {
+		{ 10, Vector3.new(9, 15.5, 1), 1.3 }, -- the swing branch
+		{ 11, Vector3.new(-7, 17, 3), 1.2 },
+		{ 12, Vector3.new(2, 18, -7), 1.1 },
+		{ 13, Vector3.new(-1, 21, 0), 1.3 },
+		{ 9, Vector3.new(-4, 13.5, -6), 1 },
+	}
+	for i, b in branches do
+		local from = base + Vector3.new(0, b[1], 0)
+		local tip = base + b[2]
+		Build.Rod(from, tip, b[3], bark)
+		local colour = AUTUMN[(i % 2) + 1]:Lerp(AUTUMN[4], rng:NextNumber(0, 0.4))
+		Build.Ball(tip + Vector3.new(0, 1.5, 0), rng:NextNumber(9, 11.5), leafProps(oak, colour, M.LeafyGrass))
+	end
+	Build.Ball(base + Vector3.new(1, 19, -1), 11, leafProps(oak, AUTUMN[2], M.LeafyGrass))
+
+	-- Tire swing hanging off the first branch.
+	local anchor = base + Vector3.new(6.3, 13.85, 0.7)
+	local swing = Build.Model("TireSwing", oak)
+	local pivot = Build.Part({ Name = "Pivot", Size = Vector3.one * 0.2, CFrame = CFrame.new(anchor), Transparency = 1, CanCollide = false, CanQuery = false, Parent = swing })
+	swing.PrimaryPart = pivot
+	local ropeBottom = anchor - Vector3.new(0, 9.6, 0)
+	Build.Rod(anchor, ropeBottom, 0.14, { Name = "Rope", Color = Color3.fromRGB(150, 128, 96), Material = M.Fabric, CanCollide = false, CanQuery = false, Parent = swing })
+	local radius = 1.25
+	local centre = ropeBottom - Vector3.new(0, radius, 0)
+	for k = 0, 9 do
+		local phi = k / 10 * math.pi * 2
+		Build.Part({
+			Name = "Tire",
+			Size = Vector3.new(0.7, 0.6, 2 * math.pi * radius / 10 * 1.08),
+			CFrame = CFrame.new(centre + Vector3.new(0, math.cos(phi) * radius, math.sin(phi) * radius)) * CFrame.Angles(phi, 0, 0),
+			Color = Color3.fromRGB(26, 26, 26),
+			Material = M.Rubber,
+			CanCollide = false,
+			Parent = swing,
+		})
+	end
+	Build.Animate(swing, "Sway", 0.9, 0.07)
+end
+
+-- Placement -------------------------------------------------------------------------------------
+
+local COOP = Vector2.new(38, 42)
 
 local function distToSegment(p: Vector2, a: Vector2, b: Vector2): number
 	local ab = b - a
@@ -2111,25 +2865,675 @@ local function distToSegment(p: Vector2, a: Vector2, b: Vector2): number
 	return (p - (a + ab * t)).Magnitude
 end
 
-local function tree(parent: Instance, x: number, z: number, rng: Random)
-	local height = rng:NextNumber(18, 30)
-	local trunkColor = Color3.fromRGB(62, 48, 38)
-	Build.Cylinder({ Name = "Trunk", Size = Vector3.new(1.6, height * 0.62, 1.6), Base = Vector3.new(x, -0.5, z), Color = trunkColor, Material = Enum.Material.Wood, Parent = parent })
-	local green = Color3.fromRGB(34, 52, 38):Lerp(Color3.fromRGB(48, 62, 40), rng:NextNumber())
-	local layers = 3
-	for i = 1, layers do
-		local t = (i - 1) / layers
-		local width = (1 - t * 0.6) * rng:NextNumber(9, 12)
-		local y = height * (0.46 + t * 0.36)
-		Build.Part({
-			Name = "Needles",
-			Size = Vector3.new(width, height * 0.24, width),
-			CFrame = CFrame.new(x, y, z) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0),
-			Color = green,
-			Material = Enum.Material.Grass,
-			CastShadow = true,
-			Parent = parent,
-		})
+-- Can a tree trunk stand here? (Inside-the-fence woods only.)
+local function woodsSpot(p: Vector2): boolean
+	if distToSegment(p, COOP, Terrain.Glimpse) < 9 or (p - Terrain.Glimpse).Magnitude < 8 then
+		return false
+	end
+	if (p - Terrain.Pond.Center).Magnitude < Terrain.Pond.Radius + 6 then
+		return false
+	end
+	return true
+end
+
+local function scatter(zones: { Terrain.Rect }, count: number, spacing: number, rng: Random, ok: (Vector2) -> boolean): { Vector2 }
+	local placed: { Vector2 } = {}
+	local totalArea = 0
+	for _, z in zones do
+		totalArea += (z.Max.X - z.Min.X) * (z.Max.Y - z.Min.Y)
+	end
+	local attempts = 0
+	while #placed < count and attempts < count * 30 do
+		attempts += 1
+		-- Pick a zone weighted by area.
+		local pick = rng:NextNumber() * totalArea
+		local zone = zones[1]
+		for _, z in zones do
+			local a = (z.Max.X - z.Min.X) * (z.Max.Y - z.Min.Y)
+			if pick <= a then
+				zone = z
+				break
+			end
+			pick -= a
+		end
+		local p = Vector2.new(rng:NextNumber(zone.Min.X, zone.Max.X), rng:NextNumber(zone.Min.Y, zone.Max.Y))
+		if ok(p) then
+			local free = true
+			for _, q in placed do
+				if (p - q).Magnitude < spacing then
+					free = false
+					break
+				end
+			end
+			if free then
+				table.insert(placed, p)
+			end
+		end
+	end
+	return placed
+end
+
+local function ground(p: Vector2): Vector3
+	return Vector3.new(p.X, Terrain.Height(p.X, p.Y), p.Y)
+end
+
+local function buildWoods(parent: Instance)
+	local folder = Build.Folder("Woods", parent)
+	local rng = Random.new(1031)
+	local W = Terrain.Woods
+	local southEast = { Min = Vector2.new(156, -150), Max = Vector2.new(168, -58) }
+	local spots = scatter({ W.North, W.West, W.East, southEast }, 250, 6.5, rng, woodsSpot)
+	for _, p in spots do
+		local roll = rng:NextNumber()
+		local base = ground(p)
+		if roll < 0.52 then
+			Nature.Pine(folder, base, rng, true)
+		elseif roll < 0.84 then
+			Nature.Autumn(folder, base, rng)
+		else
+			Nature.Dead(folder, base, rng)
+		end
+		if rng:NextNumber() < 0.25 then
+			Nature.Bush(folder, ground(p + Vector2.new(rng:NextNumber(-4, 4), rng:NextNumber(-4, 4))), rng)
+		end
+	end
+
+	-- Bushes along the edge of the woods so the treeline isn't a hard wall.
+	local edge = scatter({ { Min = Vector2.new(-70, 68), Max = Vector2.new(120, 78) }, { Min = Vector2.new(-76, -60), Max = Vector2.new(-66, 70) } }, 40, 5, rng, function(p)
+		return woodsSpot(p) and (p - Vector2.new(-6, 66)).Magnitude > 9 -- not on the windmill
+	end)
+	for _, p in edge do
+		Nature.Bush(folder, ground(p), rng, if rng:NextNumber() < 0.4 then Color3.fromRGB(120, 52, 34) else nil)
+	end
+end
+
+-- Cheap trees outside the barriers so the woods don't just stop.
+local function buildFarTreeline(parent: Instance)
+	local folder = Build.Folder("FarTrees", parent)
+	local rng = Random.new(5150)
+	local b = Terrain.Bounds
+	local margin = 70
+	local zones = {
+		{ Min = Vector2.new(b.Min.X - margin, b.Max.Y + 2), Max = Vector2.new(b.Max.X + margin, b.Max.Y + margin) }, -- north
+		{ Min = Vector2.new(b.Min.X - margin, b.Min.Y - margin), Max = Vector2.new(b.Min.X - 2, b.Max.Y + 2) }, -- west
+		{ Min = Vector2.new(b.Max.X + 2, b.Min.Y - margin), Max = Vector2.new(b.Max.X + margin, b.Max.Y + 2) }, -- east
+		{ Min = Vector2.new(b.Min.X - 2, b.Min.Y - margin), Max = Vector2.new(b.Max.X + 2, b.Min.Y - 2) }, -- south, across the road
+	}
+	local spots = scatter(zones, 260, 8, rng, function(p)
+		return math.abs(p.Y - Terrain.RoadZ) > 14
+	end)
+	for _, p in spots do
+		local base = ground(p)
+		if rng:NextNumber() < 0.78 then
+			Nature.Pine(folder, base, rng, false)
+		else
+			Nature.Dead(folder, base, rng)
+		end
+	end
+end
+
+-- Lone trees and bushes around the farm, placed by hand.
+local function buildYardTrees(parent: Instance)
+	local folder = Build.Folder("YardTrees", parent)
+	local rng = Random.new(808)
+	frontOak(folder, Vector3.new(-50, 0, -56))
+	Nature.Autumn(folder, Vector3.new(-54, 0, 50), rng, 1.25) -- big maple behind the house
+	Nature.Dead(folder, Vector3.new(20, 0, 60), rng) -- the one you see from the guest room window
+	Nature.Autumn(folder, Vector3.new(42, 0, -118), rng)
+	Nature.Dead(folder, Vector3.new(70, 0, -100), rng)
+	Nature.Dead(folder, Vector3.new(-88, 0, -112), rng)
+	Nature.Autumn(folder, Vector3.new(-64, 0, -140), rng, 0.9)
+	-- Shrubs along the front of the house (clear of the porch steps and the windows' sightline).
+	for _, x in { -28, -25.5, 2, 5, 22, 25.5 } do
+		Nature.Bush(folder, Vector3.new(x, 0, -22.2), rng)
+	end
+	for _, z in { -18, -15, 12, 16 } do
+		Nature.Bush(folder, Vector3.new(-32, 0, z), rng)
+	end
+end
+
+-- Cornfield ------------------------------------------------------------------------------------
+
+Nature.Cornfield = { Min = Vector2.new(98, -137), Max = Vector2.new(150, -65) }
+Nature.ScarecrowSpot = Vector2.new(99.6, -68.5)
+
+local function buildCornfield(parent: Instance)
+	local folder = Build.Folder("Cornfield", parent)
+	local rng = Random.new(2006)
+	local field = Nature.Cornfield
+	local stalk = { Color3.fromRGB(172, 150, 98), Color3.fromRGB(140, 118, 76) }
+	local x = field.Min.X
+	while x <= field.Max.X do
+		local z = field.Min.Y
+		while z <= field.Max.Y do
+			local p = Vector2.new(x + rng:NextNumber(-0.3, 0.3), z + rng:NextNumber(-0.5, 0.5))
+			if rng:NextNumber() > 0.06 and (p - Nature.ScarecrowSpot).Magnitude > 1.8 then
+				local h = rng:NextNumber(6.2, 8.4)
+				local lean = CFrame.new(p.X, -0.3, p.Y) * CFrame.Angles(rng:NextNumber(-0.09, 0.09), 0, rng:NextNumber(-0.09, 0.09))
+				local colour = stalk[1]:Lerp(stalk[2], rng:NextNumber())
+				Build.Part({
+					Name = "Stalk",
+					Size = Vector3.new(0.22, h, 0.22),
+					CFrame = lean * CFrame.new(0, h / 2, 0),
+					Color = colour,
+					Material = M.Wood,
+					CanCollide = false,
+					CanQuery = false,
+					CastShadow = false,
+					Parent = folder,
+				})
+				Build.Part({
+					Name = "Leaves",
+					Size = Vector3.new(3.2, 0.05, 0.4),
+					CFrame = lean * CFrame.new(0, h * rng:NextNumber(0.45, 0.72), 0) * CFrame.Angles(0, rng:NextNumber(0, math.pi), rng:NextNumber(-0.35, 0.35)),
+					Color = colour:Lerp(Color3.fromRGB(120, 108, 64), 0.4),
+					Material = M.Grass,
+					CanCollide = false,
+					CanQuery = false,
+					CastShadow = false,
+					Parent = folder,
+				})
+			end
+			z += 2.3
+		end
+		x += 3.2
+	end
+end
+
+-- Pond edge -----------------------------------------------------------------------------------
+
+local function buildPondEdge(parent: Instance)
+	local folder = Build.Folder("Pond", parent)
+	local rng = Random.new(66)
+	local c = Terrain.Pond.Center
+	local r = Terrain.Pond.Radius
+	local reed: { [string]: any } = { Name = "Reed", Color = Color3.fromRGB(120, 112, 70), Material = M.Grass, CanCollide = false, CanQuery = false, CastShadow = false, Parent = folder }
+	local head: { [string]: any } = { Name = "Cattail", Color = Color3.fromRGB(70, 48, 32), Material = M.Fabric, CanCollide = false, CanQuery = false, CastShadow = false, Parent = folder }
+	for _ = 1, 46 do
+		local a = rng:NextNumber(0.4, math.pi * 2 - 0.4) -- leave the east side (the dock) open
+		local d = r + rng:NextNumber(-1.2, 1.8)
+		local foot = Vector3.new(c.X + math.cos(a) * d, -1.5, c.Y + math.sin(a) * d)
+		local top = foot + Vector3.new(rng:NextNumber(-0.4, 0.4), rng:NextNumber(4.5, 6.2), rng:NextNumber(-0.4, 0.4))
+		Build.Rod(foot, top, 0.12, reed)
+		if rng:NextNumber() < 0.45 then
+			Build.Rod(top:Lerp(foot, 0.08), top:Lerp(foot, 0.25), 0.3, head)
+		end
+	end
+	-- A little dock on the east bank.
+	local wood: { [string]: any } = { Name = "Dock", Color = Color3.fromRGB(104, 88, 70), Material = M.WoodPlanks, Parent = folder }
+	local deck = table.clone(wood)
+	deck.Size = Vector3.new(10, 0.35, 3.2)
+	deck.Position = Vector3.new(c.X + r - 3, 0.28, c.Y)
+	Build.Part(deck :: any)
+	for _, dx in { -4.5, 0, 4.5 } do
+		for _, dz in { -1.4, 1.4 } do
+			local x, z = c.X + r - 3 + dx, c.Y + dz
+			Build.Rod(Vector3.new(x, -5.3, z), Vector3.new(x, 0.6, z), 0.4, wood)
+		end
+	end
+end
+
+function Nature.Build(parent: Instance)
+	buildWoods(parent)
+	buildFarTreeline(parent)
+	buildYardTrees(parent)
+	buildCornfield(parent)
+	buildPondEdge(parent)
+end
+
+return Nature
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="21">
+          <Properties>
+            <string name="Name">Outdoor</string>
+            <string name="Source"><![CDATA[--!strict
+-- The parts of the outdoors the story touches, rebuilt with the map on every restart:
+-- porch, vehicles, barn and hay loft, chicken coop, woodpile and the invisible boundary.
+-- Static scenery (trees, cornfield, windmill, fences...) lives in Nature/Props instead.
+
+local ServerStorage = game:GetService("ServerStorage")
+
+local Build = require(script.Parent.Build)
+local Vehicles = require(script.Parent.Vehicles)
+local Terrain = require(script.Parent.Terrain)
+local Doors = require(script.Parent.Parent.Doors)
+
+local Outdoor = {}
+
+local M = Enum.Material
+local BARN_RED = Color3.fromRGB(116, 40, 34)
+local WOOD = Color3.fromRGB(108, 80, 54)
+local WHITE_TRIM = Color3.fromRGB(226, 222, 210)
+
+type P = { [string]: any }
+
+local function box(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t: P = { Name = name, Size = size, CFrame = cf, Color = colour, Material = material or M.SmoothPlastic, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return Build.Part(t :: any)
+end
+
+local function look(parent: Instance, name: string, colour: Color3, material: Enum.Material, extra: P?): P
+	local t: P = { Name = name, Color = colour, Material = material, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+-- A run of railing: top and bottom rail plus spindles, from a to b (porch floor at y = 1).
+local function railing(parent: Instance, a: Vector3, b: Vector3)
+	local paint = look(parent, "Railing", WHITE_TRIM, M.Wood)
+	local spindle = look(parent, "Spindle", WHITE_TRIM, M.Wood, { CanQuery = false })
+	for _, y in { 1.35, 3.6 } do
+		Build.Strut(Vector3.new(a.X, y, a.Z), Vector3.new(b.X, y, b.Z), 0.3, 0.25, paint)
+	end
+	local len = (b - a).Magnitude
+	local count = math.floor(len / 0.7)
+	for i = 1, count - 1 do
+		local p = a:Lerp(b, i / count)
+		Build.Strut(Vector3.new(p.X, 1.45, p.Z), Vector3.new(p.X, 3.5, p.Z), 0.15, 0.15, spindle)
+	end
+end
+
+local function pumpkin(parent: Instance, at: Vector3, diameter: number, carved: boolean?)
+	local ball = Build.Ball(at + Vector3.new(0, diameter / 2 - 0.05, 0), diameter, look(parent, "Pumpkin", Color3.fromRGB(214, 110, 30), M.SmoothPlastic))
+	box(parent, "Stem", Vector3.new(0.15, 0.3, 0.15), CFrame.new(at + Vector3.new(0, diameter - 0.05, 0)) * CFrame.Angles(0, 0, 0.2), Color3.fromRGB(80, 90, 40), M.Wood)
+	if carved then
+		-- A jack-o'-lantern facing the yard, with a candle in it.
+		local face = CFrame.new(ball.Position) * CFrame.new(0, 0, -diameter / 2)
+		local glow = Color3.fromRGB(255, 150, 60)
+		for _, side in { -1, 1 } do
+			box(parent, "Eye", Vector3.new(0.28, 0.28, 0.06), face * CFrame.new(side * 0.3, 0.2, 0) * CFrame.Angles(0, 0, math.rad(45)), glow, M.Neon, { CanQuery = false })
+		end
+		box(parent, "Grin", Vector3.new(0.7, 0.14, 0.06), face * CFrame.new(0, -0.22, 0), glow, M.Neon, { CanQuery = false })
+		local candle = Build.PointLight(ball, 7, 0.7, Color3.fromRGB(255, 150, 70), false)
+		candle.Name = "Candle"
+	end
+end
+
+-- Hens: little block birds that sit in the coop.
+local function hen(parent: Instance, base: CFrame, colour: Color3, perched: boolean)
+	local model = Build.Model("Hen", parent)
+	local function at(x: number, y: number, z: number): CFrame
+		return base * CFrame.new(x, y, z)
+	end
+	local soft = { CanQuery = false, CastShadow = false }
+	if not perched then
+		for _, side in { -1, 1 } do
+			box(model, "Leg", Vector3.new(0.08, 0.45, 0.08), at(side * 0.15, 0.22, 0), Color3.fromRGB(210, 170, 60), nil, soft)
+		end
+	end
+	local lift = if perched then -0.3 else 0
+	box(model, "Body", Vector3.new(0.8, 0.7, 1.1), at(0, 0.75 + lift, 0.05), colour, M.Fabric, soft)
+	Build.Wedge({ Name = "Tail", Size = Vector3.new(0.6, 0.55, 0.5), CFrame = at(0, 1.25 + lift, 0.5), Color = colour, Material = M.Fabric, CanQuery = false, CastShadow = false, Parent = model })
+	box(model, "Head", Vector3.new(0.42, 0.45, 0.42), at(0, 1.35 + lift, -0.45), colour, M.Fabric, soft)
+	box(model, "Comb", Vector3.new(0.08, 0.22, 0.3), at(0, 1.68 + lift, -0.45), Color3.fromRGB(190, 30, 30), nil, soft)
+	box(model, "Wattle", Vector3.new(0.08, 0.15, 0.1), at(0, 1.08 + lift, -0.68), Color3.fromRGB(190, 30, 30), nil, soft)
+	box(model, "Beak", Vector3.new(0.14, 0.1, 0.2), at(0, 1.33 + lift, -0.75), Color3.fromRGB(226, 150, 40), nil, soft)
+end
+
+-- Porch, stoop and meter -------------------------------------------------------------------------
+
+local function buildPorch(outside: Instance, refs: { [string]: any })
+	local porch = Build.Folder("Porch", outside)
+	box(porch, "PorchFloor", Vector3.new(20, 1.2, 7), CFrame.new(-12, 0.4, -23.5), Color3.fromRGB(120, 104, 88), M.WoodPlanks)
+	box(porch, "Step", Vector3.new(6, 0.6, 1.6), CFrame.new(-12, 0.1, -27.8), Color3.fromRGB(110, 96, 82), M.WoodPlanks)
+	box(porch, "PorchRoof", Vector3.new(21, 0.5, 8), CFrame.new(-12, 9.5, -24), Color3.fromRGB(70, 62, 60), M.Slate)
+	box(porch, "Fascia", Vector3.new(21.2, 0.7, 0.2), CFrame.new(-12, 9.45, -28.05), WHITE_TRIM, M.Wood)
+	box(porch, "Beam", Vector3.new(20.6, 0.6, 0.6), CFrame.new(-12, 8.95, -26.6), WHITE_TRIM, M.Wood)
+	for _, x in { -21.6, -15.4, -8.6, -2.4 } do
+		box(porch, "Post", Vector3.new(0.6, 8.25, 0.6), CFrame.new(x, 5.125, -26.6), WHITE_TRIM, M.Wood)
+	end
+	railing(porch, Vector3.new(-21.3, 0, -26.6), Vector3.new(-15.7, 0, -26.6))
+	railing(porch, Vector3.new(-8.3, 0, -26.6), Vector3.new(-2.7, 0, -26.6))
+	railing(porch, Vector3.new(-21.6, 0, -26.3), Vector3.new(-21.6, 0, -20.9))
+	railing(porch, Vector3.new(-2.4, 0, -26.3), Vector3.new(-2.4, 0, -20.9))
+
+	refs.Doormat = box(porch, "Doormat", Vector3.new(3.2, 0.12, 2), CFrame.new(-12, 1.06, -21.4), Color3.fromRGB(110, 84, 54), M.Fabric)
+	local porchLamp = box(porch, "PorchLight", Vector3.new(0.7, 1, 0.7), CFrame.new(-9, 7.6, -20.9), Color3.fromRGB(255, 226, 170), M.Neon, { CastShadow = false })
+	box(porch, "LampBracket", Vector3.new(0.3, 0.3, 0.4), CFrame.new(-9, 8.2, -20.75), Color3.fromRGB(40, 40, 40), M.Metal)
+	refs.PorchLight = { Part = porchLamp, Light = Build.PointLight(porchLamp, 22, 0.9, Color3.fromRGB(255, 200, 140), true) }
+
+	-- Porch swing on the east end. It moves a little on its own.
+	local swing = Build.Model("PorchSwing", porch)
+	local top = CFrame.new(-5.2, 9.2, -22.4)
+	local pivot = box(swing, "Pivot", Vector3.one * 0.2, top, Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+	swing.PrimaryPart = pivot
+	local slat = Color3.fromRGB(150, 128, 100)
+	box(swing, "SwingSeat", Vector3.new(3.8, 0.25, 1.3), CFrame.new(-5.2, 2.6, -22.4), slat, M.WoodPlanks)
+	box(swing, "SwingBack", Vector3.new(3.8, 1.3, 0.2), CFrame.new(-5.2, 3.4, -21.85) * CFrame.Angles(math.rad(-10), 0, 0), slat, M.WoodPlanks)
+	for _, side in { -1, 1 } do
+		box(swing, "SwingArm", Vector3.new(0.2, 0.15, 1.2), CFrame.new(-5.2 + side * 1.85, 3.25, -22.4), slat, M.Wood)
+		Build.Rod(Vector3.new(-5.2 + side * 1.8, 9.2, -22.4), Vector3.new(-5.2 + side * 1.8, 2.75, -22.4), 0.08, look(swing, "Chain", Color3.fromRGB(70, 70, 70), M.Metal, { CanQuery = false }))
+	end
+	Build.Animate(swing, "Sway", 0.8, 0.05)
+
+	-- Rocking chair on the west end.
+	local chair = Build.Model("RockingChair", porch)
+	local seat = CFrame.lookAt(Vector3.new(-19.2, 1, -22.6), Vector3.new(-14, 1, -30))
+	local cw = Color3.fromRGB(96, 70, 48)
+	local function at(x: number, y: number, z: number): CFrame
+		return seat * CFrame.new(x, y, z)
+	end
+	box(chair, "Seat", Vector3.new(1.8, 0.2, 1.7), at(0, 1.6, 0), cw, M.Wood)
+	for _, x in { -0.55, 0, 0.55 } do
+		box(chair, "BackSlat", Vector3.new(0.3, 2.2, 0.12), at(x, 2.9, 0.85) * CFrame.Angles(math.rad(-10), 0, 0), cw, M.Wood)
+	end
+	box(chair, "TopRail", Vector3.new(1.9, 0.25, 0.15), at(0, 4.0, 1.05), cw, M.Wood)
+	for _, side in { -1, 1 } do
+		box(chair, "BackPost", Vector3.new(0.18, 3.2, 0.18), at(side * 0.88, 2.4, 0.85) * CFrame.Angles(math.rad(-10), 0, 0), cw, M.Wood)
+		box(chair, "FrontLeg", Vector3.new(0.18, 1.5, 0.18), at(side * 0.85, 0.85, -0.75), cw, M.Wood)
+		box(chair, "Arm", Vector3.new(0.2, 0.12, 1.8), at(side * 0.92, 2.5, 0), cw, M.Wood)
+		box(chair, "Rocker", Vector3.new(0.15, 0.2, 2.8), at(side * 0.85, 0.12, 0), cw, M.Wood)
+	end
+
+	-- October: pumpkins on the porch and by the steps.
+	pumpkin(porch, Vector3.new(-20.6, 1, -25.6), 1.3)
+	pumpkin(porch, Vector3.new(-19.3, 1, -25.9), 0.9)
+	pumpkin(porch, Vector3.new(-3.6, 1, -25.6), 1.2, true)
+	pumpkin(porch, Vector3.new(-16.4, 0, -28.2), 1.4)
+	pumpkin(porch, Vector3.new(-7.6, 0, -28.3), 1)
+
+	-- Boots by the door.
+	box(porch, "BootTray", Vector3.new(2.2, 0.1, 1), CFrame.new(-7.6, 1.05, -21.3), Color3.fromRGB(30, 30, 30), M.Rubber)
+	for _, x in { -8.1, -7.2 } do
+		box(porch, "Boot", Vector3.new(0.5, 0.9, 1), CFrame.new(x, 1.55, -21.3), Color3.fromRGB(46, 36, 28), M.Fabric, { CanQuery = false })
+	end
+
+	-- Concrete stoop outside the kitchen side door.
+	box(outside, "SideStoop", Vector3.new(3.2, 0.7, 5), CFrame.new(32.3, 0.35, -8), Color3.fromRGB(150, 146, 140), M.Concrete)
+
+	-- Electric meter on the east wall (he cuts the power here), with its conduit and mast.
+	refs.Meter = box(outside, "ElectricMeter", Vector3.new(0.6, 1.8, 1.4), CFrame.new(31, 5, -1.4), Color3.fromRGB(150, 156, 160), M.Metal)
+	local conduit = look(outside, "Conduit", Color3.fromRGB(120, 124, 126), M.Metal, { CanQuery = false })
+	Build.Rod(Vector3.new(30.9, 4, -1.4), Vector3.new(30.9, -0.2, -1.4), 0.2, conduit)
+	Build.Rod(Vector3.new(30.95, 5.9, -1.4), Vector3.new(30.95, 11.3, -1.4), 0.25, conduit)
+end
+
+-- Vehicles ----------------------------------------------------------------------------------------
+
+local function buildVehicles(outside: Instance, staging: Instance, refs: { [string]: any })
+	local car = Vehicles.Car("CaseyCar", outside, CFrame.lookAt(Vector3.new(-22, 0, -48), Vector3.new(-22, 0, 0)), Color3.fromRGB(122, 44, 40))
+	refs.CarTrunk = car.Parts.Trunk
+	refs.Car = car
+
+	refs.GrandpaTruck = Vehicles.Truck("GrandpaTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
+	refs.StrangerTruck = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(4, 0, -161), Vector3.new(-40, 0, -161)), Color3.fromRGB(58, 52, 46), true)
+
+	local police = Vehicles.Car("PoliceCar", staging, CFrame.lookAt(Vector3.new(-10, 0, -44), Vector3.new(-12, 0, 0)), Color3.fromRGB(230, 230, 230), "Police")
+	local barBase = police.Parts.Roof.CFrame
+	box(police.Model, "LightBar", Vector3.new(4.2, 0.25, 0.9), barBase * CFrame.new(0, 0.22, 0), Color3.fromRGB(30, 30, 30), M.Metal)
+	local red = box(police.Model, "LightRed", Vector3.new(1.8, 0.5, 0.8), barBase * CFrame.new(-1, 0.55, 0), Color3.fromRGB(200, 30, 30), M.Neon, { CastShadow = false })
+	local blue = box(police.Model, "LightBlue", Vector3.new(1.8, 0.5, 0.8), barBase * CFrame.new(1, 0.55, 0), Color3.fromRGB(40, 70, 230), M.Neon, { CastShadow = false })
+	refs.PoliceCar = police
+	refs.PoliceLights = {
+		Red = Build.PointLight(red, 60, 3, Color3.fromRGB(255, 40, 40), false),
+		Blue = Build.PointLight(blue, 60, 3, Color3.fromRGB(40, 80, 255), false),
+	}
+end
+
+-- Barn ------------------------------------------------------------------------------------------
+
+local function buildBarn(outside: Instance, refs: { [string]: any })
+	local barn = Build.Folder("Barn", outside)
+	box(barn, "BarnFloor", Vector3.new(40, 0.4, 40), CFrame.new(80, 0, 30), Color3.fromRGB(96, 80, 62), M.Ground)
+	local function barnWall(x1: number, z1: number, x2: number, z2: number, openings: { Build.Opening })
+		Build.Wall(x1, z1, x2, z2, { Base = 0, Height = 16, Thickness = 1, Color = BARN_RED, Material = M.WoodPlanks, Openings = openings, Parent = barn, Name = "BarnWall" })
+	end
+	barnWall(60, 10, 60, 50, { { At = 20, Width = 12, Bottom = 0, Top = 12 } })
+	barnWall(100, 10, 100, 50, {})
+	barnWall(60, 10, 100, 10, { { At = 16, Width = 3, Bottom = 8, Top = 10, Glass = true, Name = "BarnWindowS" } })
+	barnWall(60, 50, 100, 50, {})
+
+	-- White corner boards and door trim.
+	for _, c in { { 59.9, 9.9 }, { 59.9, 50.1 }, { 100.1, 9.9 }, { 100.1, 50.1 } } do
+		box(barn, "CornerBoard", Vector3.new(1.2, 16.2, 1.2), CFrame.new(c[1], 8.1, c[2]), WHITE_TRIM, M.Wood)
+	end
+	box(barn, "DoorTrim", Vector3.new(0.3, 0.6, 12.8), CFrame.new(59.35, 12.3, 30), WHITE_TRIM, M.Wood)
+	for _, z in { 23.75, 36.25 } do
+		box(barn, "DoorTrim", Vector3.new(0.3, 12, 0.5), CFrame.new(59.35, 6, z), WHITE_TRIM, M.Wood)
+	end
+
+	-- The big sliding doors, pushed open, with white X-bracing.
+	local trim = look(barn, "DoorBrace", WHITE_TRIM, M.Wood, { CanQuery = false })
+	for _, z in { 20, 40 } do
+		box(barn, "BarnDoor", Vector3.new(0.5, 12, 8), CFrame.new(59.2, 6, z), BARN_RED:Lerp(Color3.new(), 0.15), M.WoodPlanks)
+		local x = 58.88
+		Build.Strut(Vector3.new(x, 0.6, z - 3.6), Vector3.new(x, 11.4, z + 3.6), 0.15, 0.5, trim)
+		Build.Strut(Vector3.new(x, 0.6, z + 3.6), Vector3.new(x, 11.4, z - 3.6), 0.15, 0.5, trim)
+		for _, y in { 0.25, 11.75 } do
+			box(barn, "DoorBrace", Vector3.new(0.15, 0.5, 8), CFrame.new(x, y, z), WHITE_TRIM, M.Wood, { CanQuery = false })
+		end
+		for _, dz in { -3.75, 3.75 } do
+			box(barn, "DoorBrace", Vector3.new(0.15, 12, 0.5), CFrame.new(x, 6, z + dz), WHITE_TRIM, M.Wood, { CanQuery = false })
+		end
+	end
+	box(barn, "DoorRail", Vector3.new(0.4, 0.4, 36), CFrame.new(59, 12.4, 30), Color3.fromRGB(40, 40, 40), M.Metal)
+
+	-- Roof, gables and ridge.
+	local rise, run = 9, 22
+	local slope = math.atan2(rise, run)
+	local len = math.sqrt(rise * rise + run * run)
+	for _, side in { -1, 1 } do
+		box(barn, "BarnRoof", Vector3.new(44, 0.8, len), CFrame.new(80, 16.4 + rise / 2, 30 + side * run / 2) * CFrame.Angles(side * slope, 0, 0), Color3.fromRGB(78, 80, 84), M.CorrodedMetal)
+	end
+	for _, x in { 60, 100 } do
+		Build.Wedge({ Name = "BarnGable", Size = Vector3.new(1, rise, 20), CFrame = CFrame.new(x, 16 + rise / 2, 20), Color = BARN_RED, Material = M.WoodPlanks, Parent = barn })
+		Build.Wedge({ Name = "BarnGable", Size = Vector3.new(1, rise, 20), CFrame = CFrame.new(x, 16 + rise / 2, 40) * CFrame.Angles(0, math.pi, 0), Color = BARN_RED, Material = M.WoodPlanks, Parent = barn })
+	end
+	box(barn, "RidgeCap", Vector3.new(44.4, 0.6, 1.4), CFrame.new(80, 25.75, 30), Color3.fromRGB(64, 66, 70), M.Metal)
+
+	-- Hayloft door up in the west gable, with the hay hood beam and a rope hanging off it.
+	box(barn, "HayloftDoor", Vector3.new(0.3, 4.4, 4), CFrame.new(59.35, 19.2, 30), BARN_RED:Lerp(Color3.new(), 0.2), M.WoodPlanks)
+	Build.Strut(Vector3.new(59.15, 17.2, 28.2), Vector3.new(59.15, 21.2, 31.8), 0.12, 0.4, trim)
+	Build.Strut(Vector3.new(59.15, 17.2, 31.8), Vector3.new(59.15, 21.2, 28.2), 0.12, 0.4, trim)
+	Build.Strut(Vector3.new(60.2, 24, 30), Vector3.new(55, 24, 30), 0.7, 0.7, look(barn, "HayHood", Color3.fromRGB(70, 54, 40), M.Wood))
+	Build.Disc(CFrame.new(55.6, 23.3, 30) * CFrame.Angles(math.rad(90), 0, 0), 0.9, 0.25, look(barn, "Pulley", Color3.fromRGB(50, 50, 50), M.Metal))
+	local rope = Build.Model("HayRope", barn)
+	local ropeTop = CFrame.new(55.6, 22.9, 30)
+	local ropePivot = box(rope, "Pivot", Vector3.one * 0.2, ropeTop, Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+	rope.PrimaryPart = ropePivot
+	Build.Rod(ropeTop.Position, ropeTop.Position - Vector3.new(0, 9.6, 0), 0.14, look(rope, "Rope", Color3.fromRGB(150, 128, 96), M.Fabric, { CanCollide = false, CanQuery = false }))
+	box(rope, "Hook", Vector3.new(0.15, 0.6, 0.4), ropeTop * CFrame.new(0, -9.9, 0), Color3.fromRGB(60, 60, 60), M.Metal, { CanCollide = false, CanQuery = false })
+	Build.Animate(rope, "Sway", 0.7, 0.05)
+
+	-- Cupola and weathervane on the ridge.
+	box(barn, "Cupola", Vector3.new(4, 3.4, 4), CFrame.new(80, 27.2, 30), WHITE_TRIM, M.WoodPlanks)
+	box(barn, "Louvers", Vector3.new(4.05, 1.6, 2.6), CFrame.new(80, 27.4, 30), Color3.fromRGB(40, 36, 34), M.WoodPlanks)
+	box(barn, "Louvers", Vector3.new(2.6, 1.6, 4.05), CFrame.new(80, 27.4, 30), Color3.fromRGB(40, 36, 34), M.WoodPlanks)
+	for _, side in { -1, 1 } do
+		box(barn, "CupolaRoof", Vector3.new(4.8, 0.2, 2.7), CFrame.new(80, 29.6, 30 + side * 1.05) * CFrame.Angles(side * math.rad(36), 0, 0), Color3.fromRGB(64, 66, 70), M.Metal)
+	end
+	local iron = look(barn, "Weathervane", Color3.fromRGB(36, 34, 32), M.Metal, { CanQuery = false })
+	Build.Rod(Vector3.new(80, 30.3, 30), Vector3.new(80, 34, 30), 0.12, iron)
+	Build.Strut(Vector3.new(80, 32.2, 29.1), Vector3.new(80, 32.2, 30.9), 0.08, 0.08, iron)
+	Build.Strut(Vector3.new(79.1, 32.2, 30), Vector3.new(80.9, 32.2, 30), 0.08, 0.08, iron)
+	Build.Strut(Vector3.new(78.6, 33.3, 30.4), Vector3.new(81.4, 33.3, 29.6), 0.1, 0.1, iron)
+	box(barn, "VaneTail", Vector3.new(0.5, 0.5, 0.05), CFrame.new(78.75, 33.3, 30.36) * CFrame.Angles(0, math.rad(16), 0), Color3.fromRGB(36, 34, 32), M.Metal, { CanQuery = false })
+
+	-- Loft, ladder and the things someone left up there.
+	box(barn, "Loft", Vector3.new(20, 1, 40), CFrame.new(90, 9.5, 30), WOOD, M.WoodPlanks)
+	for _, seg in { { 10.5, 38.4 }, { 41.6, 49.5 } } do
+		local z1, z2 = seg[1], seg[2]
+		box(barn, "LoftRail", Vector3.new(0.3, 0.3, z2 - z1), CFrame.new(80.2, 12.6, (z1 + z2) / 2), WOOD)
+		box(barn, "LoftRailPost", Vector3.new(0.3, 2.8, 0.3), CFrame.new(80.2, 11.4, z1), WOOD)
+		box(barn, "LoftRailPost", Vector3.new(0.3, 2.8, 0.3), CFrame.new(80.2, 11.4, z2), WOOD)
+	end
+	Build.Truss({ Name = "Ladder", Size = Vector3.new(2, 12, 2), Position = Vector3.new(79, 6, 40), Color = WOOD, Material = M.Wood, Parent = barn })
+	refs.SleepingBag = box(barn, "SleepingBag", Vector3.new(2.6, 0.5, 6.2), CFrame.new(94, 10.25, 44), Color3.fromRGB(56, 74, 50), M.Fabric)
+	box(barn, "Pillow", Vector3.new(2, 0.35, 1.1), CFrame.new(94, 10.6, 46.4), Color3.fromRGB(120, 110, 96), M.Fabric, { CanQuery = false })
+	refs.Cans = Build.Folder("Cans", barn)
+	for i = 0, 5 do
+		Build.Cylinder({ Name = "Can", Size = Vector3.new(0.5, 0.7, 0.5), Base = Vector3.new(89 + (i % 3) * 0.7, 10, 46 + math.floor(i / 3) * 0.8), Color = Color3.fromRGB(170, 170, 160), Material = M.Metal, Parent = refs.Cans })
+	end
+	refs.CoffeeCan = Build.Cylinder({ Name = "CoffeeCan", Size = Vector3.new(1, 1.2, 1), Base = Vector3.new(91.5, 10, 41.5), Color = Color3.fromRGB(150, 40, 30), Material = M.Metal, Parent = barn })
+	box(barn, "Crate", Vector3.new(2.2, 2, 2.2), CFrame.new(89, 11, 40), Color3.fromRGB(140, 110, 70), M.WoodPlanks)
+	refs.LoftPhoto = box(barn, "Polaroid", Vector3.new(0.9, 0.06, 1.05), CFrame.new(89, 12.03, 40), Color3.fromRGB(236, 232, 222))
+	local lantern = box(barn, "Lantern", Vector3.new(0.6, 0.9, 0.6), CFrame.new(92, 10.45, 46.5), Color3.fromRGB(60, 60, 50), M.Metal)
+	refs.LoftLantern = Build.PointLight(lantern, 10, 0.5, Color3.fromRGB(255, 170, 90), true)
+	refs.LoftLantern.Enabled = false
+	refs.LoftZone = { Min = Vector3.new(80, 9, 10), Max = Vector3.new(100, 20, 50) }
+
+	-- Ground floor: hay, stalls, workbench, generator.
+	local hay = Color3.fromRGB(186, 160, 90)
+	for _, p in { Vector3.new(66, 1.2, 46), Vector3.new(70.5, 1.2, 46), Vector3.new(66, 3.6, 46), Vector3.new(84, 1.2, 47), Vector3.new(64, 1.2, 14), Vector3.new(97, 1.2, 46), Vector3.new(97, 3.6, 46) } do
+		box(barn, "HayBale", Vector3.new(4, 2.4, 2.6), CFrame.new(p), hay, M.Grass)
+	end
+	for _, x in { 70, 78 } do
+		box(barn, "Stall", Vector3.new(0.5, 5, 8), CFrame.new(x, 2.5, 14.5), WOOD, M.WoodPlanks)
+	end
+	for _, y in { 2, 3.6 } do
+		box(barn, "StallRail", Vector3.new(7.6, 0.3, 0.3), CFrame.new(74, y, 18.5), WOOD, M.Wood)
+	end
+	for i, p in { Vector3.new(74, 0.7, 12.5), Vector3.new(75.9, 0.7, 12.7), Vector3.new(74.9, 1.7, 12.6) } do
+		box(barn, "FeedSack", Vector3.new(1.8, 1, 1.3), CFrame.new(p) * CFrame.Angles(0, i * 0.3, 0), Color3.fromRGB(196, 182, 150), M.Fabric)
+	end
+	box(barn, "Workbench", Vector3.new(2.6, 3, 8), CFrame.new(98.5, 1.5, 30), WOOD, M.Wood)
+	box(barn, "Vise", Vector3.new(0.6, 0.5, 0.8), CFrame.new(97.6, 3.25, 32.8), Color3.fromRGB(50, 60, 70), M.Metal)
+	box(barn, "Shelf", Vector3.new(1.2, 0.2, 8), CFrame.new(99.2, 6.4, 30), WOOD, M.Wood)
+	for i = 0, 4 do
+		Build.Cylinder({ Name = "Jar", Size = Vector3.new(0.5, 0.7, 0.5), Base = Vector3.new(99.2, 6.5, 27 + i * 1.4), Color = Color3.fromRGB(150, 140, 100), Material = M.Glass, Transparency = 0.3, Parent = barn })
+	end
+	refs.GasCan = box(barn, "GasCan", Vector3.new(0.7, 1.2, 1.1), CFrame.new(98.3, 3.6, 27), Color3.fromRGB(170, 30, 25))
+	for _, p in { Vector3.new(97.6, 0.2, 36.4), Vector3.new(97.4, 0.2, 38.6) } do
+		Build.Cylinder({ Name = "Drum", Size = Vector3.new(2, 3, 2), Base = p, Color = Color3.fromRGB(60, 80, 110), Material = M.CorrodedMetal, Parent = barn })
+	end
+	for i = 0, 2 do
+		Build.Cylinder({ Name = "OldTire", Size = Vector3.new(2.6, 0.85, 2.6), Base = Vector3.new(62.6, 0.2 + i * 0.85, 45.6), Color = Color3.fromRGB(28, 28, 28), Material = M.Rubber, Parent = barn })
+	end
+
+	-- Tools hanging on the south wall.
+	box(barn, "Pegboard", Vector3.new(6, 4, 0.15), CFrame.new(65, 5.5, 10.6), Color3.fromRGB(120, 100, 76), M.WoodPlanks)
+	local handle = look(barn, "ToolHandle", Color3.fromRGB(150, 116, 74), M.Wood, { CanQuery = false })
+	local steel = Color3.fromRGB(110, 112, 112)
+	Build.Rod(Vector3.new(63, 3.8, 10.85), Vector3.new(63, 7.4, 10.85), 0.15, handle)
+	box(barn, "Shovel", Vector3.new(0.9, 1.1, 0.08), CFrame.new(63, 3.3, 10.85), steel, M.Metal, { CanQuery = false })
+	Build.Rod(Vector3.new(64.8, 4.6, 10.85), Vector3.new(64.8, 8, 10.85), 0.15, handle)
+	box(barn, "ForkHead", Vector3.new(1, 0.12, 0.12), CFrame.new(64.8, 4.55, 10.85), steel, M.Metal, { CanQuery = false })
+	for i = 0, 3 do
+		box(barn, "Tine", Vector3.new(0.06, 1, 0.06), CFrame.new(64.42 + i * 0.25, 4, 10.85), steel, M.Metal, { CanQuery = false })
+	end
+	Build.Rod(Vector3.new(66.6, 4, 10.85), Vector3.new(66.6, 7.8, 10.85), 0.15, handle)
+	box(barn, "RakeHead", Vector3.new(1.3, 0.15, 0.15), CFrame.new(66.6, 3.95, 10.85), steel, M.Metal, { CanQuery = false })
+	Build.Disc(CFrame.new(67.6, 6.4, 10.8) * CFrame.Angles(math.rad(90), 0, 0), 1.2, 0.3, look(barn, "RopeCoil", Color3.fromRGB(150, 128, 96), M.Fabric, { CanQuery = false }))
+
+	-- Wheelbarrow just inside the doors.
+	local wb = CFrame.new(64, 0, 21) * CFrame.Angles(0, math.rad(100), 0)
+	box(barn, "Wheelbarrow", Vector3.new(2.2, 0.9, 2.8), wb * CFrame.new(0, 2, 0) * CFrame.Angles(math.rad(-8), 0, 0), Color3.fromRGB(70, 90, 70), M.Metal)
+	box(barn, "WheelbarrowWheel", Vector3.new(0.4, 1.4, 1.4), wb * CFrame.new(0, 0.7, -1.9), Color3.fromRGB(28, 28, 28), M.Rubber, { Shape = Enum.PartType.Cylinder })
+	for _, side in { -1, 1 } do
+		Build.Strut((wb * CFrame.new(side * 0.8, 1.7, 1)).Position, (wb * CFrame.new(side * 0.9, 2.3, 2.8)).Position, 0.15, 0.15, handle)
+		box(barn, "WheelbarrowLeg", Vector3.new(0.15, 1.3, 0.15), wb * CFrame.new(side * 0.7, 0.75, 1.2), Color3.fromRGB(70, 90, 70), M.Metal)
+	end
+
+	local generator = Build.Model("Generator", barn)
+	refs.Generator = box(generator, "GeneratorBody", Vector3.new(4, 3, 2.6), CFrame.new(93, 1.7, 13.4), Color3.fromRGB(60, 84, 60), M.Metal)
+	box(generator, "Tank", Vector3.new(3, 1, 2), CFrame.new(93, 3.7, 13.4), Color3.fromRGB(180, 150, 40), M.Metal)
+	box(generator, "Exhaust", Vector3.new(0.4, 0.4, 1.2), CFrame.new(95.2, 2.4, 13.4), Color3.fromRGB(40, 40, 40), M.Metal)
+	local bulb = box(barn, "BarnBulb", Vector3.one * 0.8, CFrame.new(76, 14.5, 30), Color3.fromRGB(120, 110, 90), M.Glass, { Shape = Enum.PartType.Ball, CastShadow = false })
+	box(barn, "BulbCord", Vector3.new(0.1, 1.6, 0.1), CFrame.new(76, 15.7, 30), Color3.fromRGB(20, 20, 20), nil, { CanQuery = false })
+	local barnLight = Build.PointLight(bulb, 40, 0.8, Color3.fromRGB(255, 210, 150), true)
+	barnLight.Enabled = false
+	refs.BarnLight = { Part = bulb, Light = barnLight }
+	refs.BarnZone = { Min = Vector3.new(60, -2, 10), Max = Vector3.new(100, 25, 50) }
+end
+
+-- Chicken coop ----------------------------------------------------------------------------------
+
+local function buildCoop(outside: Instance, refs: { [string]: any })
+	local coop = Build.Folder("Coop", outside)
+	local coopColor = Color3.fromRGB(170, 150, 120)
+	box(coop, "CoopFloor", Vector3.new(8, 0.5, 6), CFrame.new(38, 0.25, 47), WOOD, M.WoodPlanks)
+	local function coopWall(x1: number, z1: number, x2: number, z2: number, openings: { Build.Opening })
+		Build.Wall(x1, z1, x2, z2, { Base = 0.5, Height = 5.5, Thickness = 0.4, Color = coopColor, Material = M.WoodPlanks, Openings = openings, Parent = coop, Name = "CoopWall" })
+	end
+	coopWall(34, 44, 42, 44, { { At = 4, Width = 3.1, Bottom = 0.5, Top = 4.5 } })
+	coopWall(34, 50, 42, 50, {})
+	coopWall(34, 44, 34, 50, {})
+	coopWall(42, 44, 42, 50, {})
+	box(coop, "CoopRoof", Vector3.new(9.5, 0.4, 7.5), CFrame.new(38, 6.6, 47) * CFrame.Angles(math.rad(-12), 0, 0), Color3.fromRGB(80, 70, 60), M.CorrodedMetal)
+	refs.CoopDoor = Doors.Create({ Id = "Coop", Parent = coop, Hinge = Vector3.new(36.45, 0.5, 44), Direction = Vector3.xAxis, Width = 3.1, Height = 4, OpenAngle = 100, StartOpen = true, Thickness = 0.25, Color = Color3.fromRGB(140, 120, 90) })
+	refs.CoopSound = box(coop, "Hens", Vector3.one, CFrame.new(38, 2, 48), Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+
+	-- Inside: nest boxes on the west wall, a roost along the back, and the hens.
+	box(coop, "NestBoxes", Vector3.new(1.2, 1.1, 4.2), CFrame.new(34.8, 1.7, 47), WOOD, M.WoodPlanks)
+	for _, z in { 45.6, 47, 48.4 } do
+		box(coop, "NestHole", Vector3.new(0.05, 0.6, 0.8), CFrame.new(35.42, 1.75, z), Color3.fromRGB(30, 24, 18), nil, { CanQuery = false })
+		box(coop, "Straw", Vector3.new(0.3, 0.15, 0.7), CFrame.new(35.45, 1.45, z), Color3.fromRGB(206, 176, 96), M.Grass, { CanQuery = false })
+	end
+	local roost = look(coop, "Roost", Color3.fromRGB(120, 96, 70), M.Wood)
+	Build.Rod(Vector3.new(35.8, 2.4, 49), Vector3.new(41.4, 2.4, 49), 0.25, roost)
+	for _, x in { 36.2, 41 } do
+		Build.Strut(Vector3.new(x, 0.5, 49), Vector3.new(x, 2.4, 49), 0.2, 0.2, roost)
+	end
+	local colours = {
+		Color3.fromRGB(150, 90, 50),
+		Color3.fromRGB(230, 226, 214),
+		Color3.fromRGB(40, 38, 36),
+		Color3.fromRGB(122, 60, 36),
+	}
+	for i, x in { 36.6, 37.9, 39.2, 40.5 } do
+		hen(coop, CFrame.new(x, 2.52, 49) * CFrame.Angles(0, (i % 2) * 0.3 - 0.15, 0), colours[i], true)
+	end
+	hen(coop, CFrame.lookAt(Vector3.new(40.6, 0.5, 46.6), Vector3.new(37, 0.5, 46.8)), colours[2], false)
+	hen(coop, CFrame.lookAt(Vector3.new(36.2, 0.5, 46.4), Vector3.new(38, 0.5, 44)), colours[1], false)
+
+	-- The chicken run on the east side: posts, a wire grid and a little ramp from the pop door.
+	local post = look(coop, "RunPost", WOOD, M.Wood, { CanQuery = false })
+	local wire = look(coop, "ChickenWire", Color3.fromRGB(150, 150, 146), M.Metal, { CanCollide = false, CanQuery = false, CastShadow = false })
+	local corners = { Vector2.new(42.2, 44), Vector2.new(50, 44), Vector2.new(50, 50), Vector2.new(42.2, 50) }
+	for _, p in { Vector2.new(42.4, 44), Vector2.new(46.2, 44), Vector2.new(50, 44), Vector2.new(50, 47), Vector2.new(50, 50), Vector2.new(46.2, 50), Vector2.new(42.4, 50) } do
+		Build.Strut(Vector3.new(p.X, -0.5, p.Y), Vector3.new(p.X, 3.6, p.Y), 0.3, 0.3, post)
+	end
+	for i = 1, 3 do
+		local a, b = corners[i], corners[i + 1]
+		local a3, b3 = Vector3.new(a.X, 0, a.Y), Vector3.new(b.X, 0, b.Y)
+		Build.Strut(a3 + Vector3.new(0, 3.5, 0), b3 + Vector3.new(0, 3.5, 0), 0.2, 0.2, post)
+		for _, y in { 0.7, 1.4, 2.1, 2.8 } do
+			Build.Rod(a3 + Vector3.new(0, y, 0), b3 + Vector3.new(0, y, 0), 0.04, wire)
+		end
+		local len = (b - a).Magnitude
+		for k = 1, math.floor(len) do
+			local p = a3:Lerp(b3, k / (math.floor(len) + 1))
+			Build.Rod(p + Vector3.new(0, 0.05, 0), p + Vector3.new(0, 3.4, 0), 0.04, wire)
+		end
+		-- An invisible wall so the wire actually keeps you out.
+		local mid = (a3 + b3) / 2
+		box(coop, "RunCollider", Vector3.new(0.2, 3.5, len), CFrame.lookAt(mid + Vector3.new(0, 1.75, 0), b3 + Vector3.new(0, 1.75, 0)), Color3.new(), nil, { Transparency = 1, CanQuery = false, CastShadow = false })
+	end
+	box(coop, "PopDoor", Vector3.new(0.06, 1.2, 1), CFrame.new(42.23, 1.3, 47), Color3.fromRGB(24, 20, 16), nil, { CanQuery = false })
+	Build.Strut(Vector3.new(42.3, 0.95, 47), Vector3.new(44.2, 0.05, 47), 1, 0.12, look(coop, "Ramp", WOOD, M.WoodPlanks, { CanQuery = false }))
+	Build.Cylinder({ Name = "FeedBucket", Size = Vector3.new(1, 1.1, 1), Base = Vector3.new(43.2, 0, 42.6), Color = Color3.fromRGB(110, 112, 110), Material = M.CorrodedMetal, Parent = coop })
+end
+
+-- Woodpile -----------------------------------------------------------------------------------------
+
+local function buildWoodpile(outside: Instance, refs: { [string]: any })
+	local woodpile = Build.Model("Woodpile", outside)
+	local rng = Random.new(7)
+	for row = 0, 2 do
+		for i = 0, 4 - row do
+			box(woodpile, "Log", Vector3.new(3, 0.9, 0.9), CFrame.new(50, 0.45 + row * 0.8, -4 + i * 0.95 + row * 0.45) * CFrame.Angles(rng:NextNumber(-0.1, 0.1), 0, 0), Color3.fromRGB(110, 78, 50):Lerp(Color3.fromRGB(140, 104, 70), rng:NextNumber()), M.Wood, { Shape = Enum.PartType.Cylinder })
+		end
+	end
+	refs.Woodpile = woodpile
+	local yard = Build.Folder("WoodYard", outside)
+	Build.Cylinder({ Name = "ChoppingBlock", Size = Vector3.new(2, 1.8, 2), Base = Vector3.new(46, 0, -1), Color = Color3.fromRGB(120, 92, 64), Material = M.Wood, Parent = yard })
+	-- The axe, left stuck in the block.
+	local axeTop = Vector3.new(46.7, 3.5, -1.4)
+	Build.Rod(Vector3.new(46.1, 1.95, -1.05), axeTop, 0.16, look(yard, "AxeHandle", Color3.fromRGB(150, 116, 74), M.Wood, { CanQuery = false }))
+	box(yard, "AxeHead", Vector3.new(0.12, 0.45, 0.8), CFrame.new(46.05, 1.9, -1.0) * CFrame.Angles(0, math.rad(30), 0), Color3.fromRGB(90, 92, 94), M.Metal, { CanQuery = false })
+	for i = 1, 5 do
+		box(yard, "Chips", Vector3.new(0.5, 0.08, 0.3), CFrame.new(46 + rng:NextNumber(-2, 2), 0.04, -1 + rng:NextNumber(-2, 2)) * CFrame.Angles(0, i, 0), Color3.fromRGB(176, 140, 96), M.Wood, { CanQuery = false, CanCollide = false })
 	end
 end
 
@@ -2138,237 +3542,686 @@ function Outdoor.Build(map: Instance, refs: { [string]: any })
 	local staging = ServerStorage:FindFirstChild("Staging") or Build.Folder("Staging", ServerStorage)
 	staging:ClearAllChildren()
 
-	-- Porch ---------------------------------------------------------------------------------
-	local porch = Build.Folder("Porch", outside)
-	Build.Part({ Name = "PorchFloor", Size = Vector3.new(20, 1.2, 7), Position = Vector3.new(-12, 0.4, -23.5), Color = Color3.fromRGB(120, 104, 88), Material = Enum.Material.WoodPlanks, Parent = porch })
-	Build.Part({ Name = "Step", Size = Vector3.new(6, 0.6, 1.6), Position = Vector3.new(-12, 0.1, -27.8), Color = Color3.fromRGB(110, 96, 82), Material = Enum.Material.WoodPlanks, Parent = porch })
-	Build.Part({ Name = "PorchRoof", Size = Vector3.new(21, 0.5, 8), Position = Vector3.new(-12, 9.5, -24), Color = Color3.fromRGB(70, 62, 60), Material = Enum.Material.Slate, Parent = porch })
-	for _, x in { -21.5, -2.5 } do
-		Build.Part({ Name = "Post", Size = Vector3.new(0.6, 8.5, 0.6), Position = Vector3.new(x, 5.25, -26.6), Color = Color3.fromRGB(230, 226, 214), Parent = porch })
-		Build.Part({ Name = "Rail", Size = Vector3.new(0.3, 0.3, 6), Position = Vector3.new(x, 3.6, -23.6), Color = Color3.fromRGB(230, 226, 214), Parent = porch })
-	end
-	refs.Doormat = Build.Part({ Name = "Doormat", Size = Vector3.new(3.2, 0.12, 2), Position = Vector3.new(-12, 1.06, -21.4), Color = Color3.fromRGB(110, 84, 54), Material = Enum.Material.Fabric, Parent = porch })
-	local porchLamp = Build.Part({ Name = "PorchLight", Size = Vector3.new(0.7, 1, 0.7), Position = Vector3.new(-9, 7.6, -20.9), Color = Color3.fromRGB(255, 226, 170), Material = Enum.Material.Neon, CastShadow = false, Parent = porch })
-	refs.PorchLight = { Part = porchLamp, Light = Build.PointLight(porchLamp, 22, 0.9, Color3.fromRGB(255, 200, 140), true) }
-	Build.Part({ Name = "PorchChair", Size = Vector3.new(2, 2, 2), Position = Vector3.new(-19, 2, -23), Color = Color3.fromRGB(80, 90, 80), Material = Enum.Material.Wood, Parent = porch })
+	buildPorch(outside, refs)
+	buildVehicles(outside, staging, refs)
+	buildBarn(outside, refs)
+	buildCoop(outside, refs)
+	buildWoodpile(outside, refs)
 
-	-- Electric meter on the east wall (he cuts the power here).
-	refs.Meter = Build.Part({ Name = "ElectricMeter", Size = Vector3.new(0.6, 1.8, 1.4), Position = Vector3.new(31, 5, 1.5), Color = Color3.fromRGB(150, 156, 160), Material = Enum.Material.Metal, Parent = outside })
+	refs.GlimpseSpot = CFrame.lookAt(Vector3.new(Terrain.Glimpse.X, 0, Terrain.Glimpse.Y), Vector3.new(38, 0, 42))
 
-	-- Vehicles --------------------------------------------------------------------------------
-	local car = Vehicles.Car("CaseyCar", outside, CFrame.lookAt(Vector3.new(-22, 0, -48), Vector3.new(-22, 0, 0)), Color3.fromRGB(122, 44, 40))
-	refs.CarTrunk = car.Parts.Trunk
-	refs.Car = car
-
-	local grandpa = Vehicles.Truck("GrandpaTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
-	refs.GrandpaTruck = grandpa
-
-	local stranger = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(4, 0, -161), Vector3.new(-40, 0, -161)), Color3.fromRGB(58, 52, 46))
-	refs.StrangerTruck = stranger
-
-	local police = Vehicles.Car("PoliceCar", staging, CFrame.lookAt(Vector3.new(-10, 0, -44), Vector3.new(-12, 0, 0)), Color3.fromRGB(230, 230, 230))
-	local barBase = police.Parts.Roof.CFrame
-	local red = Build.Part({ Name = "LightRed", Size = Vector3.new(1.8, 0.5, 0.8), CFrame = barBase * CFrame.new(-1, 0.4, 0), Color = Color3.fromRGB(200, 30, 30), Material = Enum.Material.Neon, CastShadow = false, Parent = police.Model })
-	local blue = Build.Part({ Name = "LightBlue", Size = Vector3.new(1.8, 0.5, 0.8), CFrame = barBase * CFrame.new(1, 0.4, 0), Color = Color3.fromRGB(40, 70, 230), Material = Enum.Material.Neon, CastShadow = false, Parent = police.Model })
-	refs.PoliceCar = police
-	refs.PoliceLights = {
-		Red = Build.PointLight(red, 60, 3, Color3.fromRGB(255, 40, 40), false),
-		Blue = Build.PointLight(blue, 60, 3, Color3.fromRGB(40, 80, 255), false),
-	}
-
-	-- Barn ------------------------------------------------------------------------------------
-	local barn = Build.Folder("Barn", outside)
-	Build.Part({ Name = "BarnFloor", Size = Vector3.new(40, 0.4, 40), Position = Vector3.new(80, 0, 30), Color = Color3.fromRGB(96, 80, 62), Material = Enum.Material.Ground, Parent = barn })
-	local function barnWall(x1: number, z1: number, x2: number, z2: number, openings: { Build.Opening })
-		Build.Wall(x1, z1, x2, z2, { Base = 0, Height = 16, Thickness = 1, Color = BARN_RED, Material = Enum.Material.WoodPlanks, Openings = openings, Parent = barn, Name = "BarnWall" })
-	end
-	barnWall(60, 10, 60, 50, { { At = 20, Width = 12, Bottom = 0, Top = 12 } })
-	barnWall(100, 10, 100, 50, {})
-	barnWall(60, 10, 100, 10, { { At = 16, Width = 3, Bottom = 8, Top = 10, Glass = true, Name = "BarnWindowS" } })
-	barnWall(60, 50, 100, 50, {})
-	-- Slid-open barn doors and trim.
-	for _, z in { 20, 40 } do
-		Build.Part({ Name = "BarnDoor", Size = Vector3.new(0.5, 12, 8), Position = Vector3.new(59.2, 6, z), Color = BARN_RED:Lerp(Color3.new(0, 0, 0), 0.15), Material = Enum.Material.WoodPlanks, Parent = barn })
-	end
-	Build.Part({ Name = "DoorRail", Size = Vector3.new(0.4, 0.4, 36), Position = Vector3.new(59, 12.4, 30), Color = Color3.fromRGB(40, 40, 40), Material = Enum.Material.Metal, Parent = barn })
-	local rise, run = 9, 22
-	local slope = math.atan2(rise, run)
-	local len = math.sqrt(rise * rise + run * run)
-	for _, side in { -1, 1 } do
-		Build.Part({
-			Name = "BarnRoof",
-			Size = Vector3.new(44, 0.8, len),
-			CFrame = CFrame.new(80, 16.4 + rise / 2, 30 + side * run / 2) * CFrame.Angles(side * slope, 0, 0),
-			Color = Color3.fromRGB(78, 80, 84),
-			Material = Enum.Material.CorrodedMetal,
-			Parent = barn,
-		})
-	end
-	for _, x in { 60, 100 } do
-		Build.Wedge({ Name = "BarnGable", Size = Vector3.new(1, rise, 20), CFrame = CFrame.new(x, 16 + rise / 2, 20), Color = BARN_RED, Material = Enum.Material.WoodPlanks, Parent = barn })
-		Build.Wedge({ Name = "BarnGable", Size = Vector3.new(1, rise, 20), CFrame = CFrame.new(x, 16 + rise / 2, 40) * CFrame.Angles(0, math.pi, 0), Color = BARN_RED, Material = Enum.Material.WoodPlanks, Parent = barn })
-	end
-
-	-- Loft, ladder and the things someone left up there.
-	Build.Part({ Name = "Loft", Size = Vector3.new(20, 1, 40), Position = Vector3.new(90, 9.5, 30), Color = WOOD, Material = Enum.Material.WoodPlanks, Parent = barn })
-	for _, seg in { { 10.5, 38.4 }, { 41.6, 49.5 } } do
-		local z1, z2 = seg[1], seg[2]
-		Build.Part({ Name = "LoftRail", Size = Vector3.new(0.3, 0.3, z2 - z1), Position = Vector3.new(80.2, 12.6, (z1 + z2) / 2), Color = WOOD, Parent = barn })
-		Build.Part({ Name = "LoftRailPost", Size = Vector3.new(0.3, 2.8, 0.3), Position = Vector3.new(80.2, 11.4, z1), Color = WOOD, Parent = barn })
-		Build.Part({ Name = "LoftRailPost", Size = Vector3.new(0.3, 2.8, 0.3), Position = Vector3.new(80.2, 11.4, z2), Color = WOOD, Parent = barn })
-	end
-	Build.Truss({ Name = "Ladder", Size = Vector3.new(2, 12, 2), Position = Vector3.new(79, 6, 40), Color = WOOD, Material = Enum.Material.Wood, Parent = barn })
-	refs.SleepingBag = Build.Part({ Name = "SleepingBag", Size = Vector3.new(2.6, 0.5, 6.2), Position = Vector3.new(94, 10.25, 44), Color = Color3.fromRGB(56, 74, 50), Material = Enum.Material.Fabric, Parent = barn })
-	refs.Cans = Build.Folder("Cans", barn)
-	for i = 0, 5 do
-		Build.Cylinder({ Name = "Can", Size = Vector3.new(0.5, 0.7, 0.5), Base = Vector3.new(89 + (i % 3) * 0.7, 10, 46 + math.floor(i / 3) * 0.8), Color = Color3.fromRGB(170, 170, 160), Material = Enum.Material.Metal, Parent = refs.Cans })
-	end
-	refs.CoffeeCan = Build.Cylinder({ Name = "CoffeeCan", Size = Vector3.new(1, 1.2, 1), Base = Vector3.new(91.5, 10, 41.5), Color = Color3.fromRGB(150, 40, 30), Material = Enum.Material.Metal, Parent = barn })
-	Build.Part({ Name = "Crate", Size = Vector3.new(2.2, 2, 2.2), Position = Vector3.new(89, 11, 40), Color = Color3.fromRGB(140, 110, 70), Material = Enum.Material.WoodPlanks, Parent = barn })
-	refs.LoftPhoto = Build.Part({ Name = "Polaroid", Size = Vector3.new(0.9, 0.06, 1.05), Position = Vector3.new(89, 12.03, 40), Color = Color3.fromRGB(236, 232, 222), Parent = barn })
-	local lantern = Build.Part({ Name = "Lantern", Size = Vector3.new(0.6, 0.9, 0.6), Position = Vector3.new(92, 10.45, 46.5), Color = Color3.fromRGB(60, 60, 50), Material = Enum.Material.Metal, Parent = barn })
-	refs.LoftLantern = Build.PointLight(lantern, 10, 0.5, Color3.fromRGB(255, 170, 90), true)
-	refs.LoftLantern.Enabled = false
-	refs.LoftZone = { Min = Vector3.new(80, 9, 10), Max = Vector3.new(100, 20, 50) }
-
-	-- Ground floor of the barn.
-	local hay = Color3.fromRGB(186, 160, 90)
-	for _, p in { Vector3.new(66, 1.2, 46), Vector3.new(70.5, 1.2, 46), Vector3.new(66, 3.6, 46), Vector3.new(84, 1.2, 47), Vector3.new(64, 1.2, 14), Vector3.new(97, 1.2, 46), Vector3.new(97, 3.6, 46) } do
-		Build.Part({ Name = "HayBale", Size = Vector3.new(4, 2.4, 2.6), Position = p, Color = hay, Material = Enum.Material.Grass, Parent = barn })
-	end
-	for _, x in { 70, 78 } do
-		Build.Part({ Name = "Stall", Size = Vector3.new(0.5, 5, 8), Position = Vector3.new(x, 2.5, 14.5), Color = WOOD, Material = Enum.Material.WoodPlanks, Parent = barn })
-	end
-	Build.Part({ Name = "Workbench", Size = Vector3.new(2.6, 3, 8), Position = Vector3.new(98.5, 1.5, 30), Color = WOOD, Material = Enum.Material.Wood, Parent = barn })
-	refs.GasCan = Build.Part({ Name = "GasCan", Size = Vector3.new(0.7, 1.2, 1.1), Position = Vector3.new(98.3, 3.6, 27), Color = Color3.fromRGB(170, 30, 25), Parent = barn })
-	local generator = Build.Model("Generator", barn)
-	refs.Generator = Build.Part({ Name = "GeneratorBody", Size = Vector3.new(4, 3, 2.6), Position = Vector3.new(93, 1.7, 13.4), Color = Color3.fromRGB(60, 84, 60), Material = Enum.Material.Metal, Parent = generator })
-	Build.Part({ Name = "Tank", Size = Vector3.new(3, 1, 2), Position = Vector3.new(93, 3.7, 13.4), Color = Color3.fromRGB(180, 150, 40), Material = Enum.Material.Metal, Parent = generator })
-	Build.Part({ Name = "Exhaust", Size = Vector3.new(0.4, 0.4, 1.2), Position = Vector3.new(95.2, 2.4, 13.4), Color = Color3.fromRGB(40, 40, 40), Material = Enum.Material.Metal, Parent = generator })
-	local bulb = Build.Part({ Name = "BarnBulb", Size = Vector3.new(0.8, 0.8, 0.8), Shape = Enum.PartType.Ball, Position = Vector3.new(76, 14.5, 30), Color = Color3.fromRGB(120, 110, 90), Material = Enum.Material.Glass, CastShadow = false, Parent = barn })
-	Build.Part({ Name = "BulbCord", Size = Vector3.new(0.1, 1.6, 0.1), Position = Vector3.new(76, 15.7, 30), Color = Color3.fromRGB(20, 20, 20), CanQuery = false, Parent = barn })
-	local barnLight = Build.PointLight(bulb, 40, 0.8, Color3.fromRGB(255, 210, 150), true)
-	barnLight.Enabled = false
-	refs.BarnLight = { Part = bulb, Light = barnLight }
-	refs.BarnZone = { Min = Vector3.new(60, -2, 10), Max = Vector3.new(100, 25, 50) }
-
-	-- Chicken coop ----------------------------------------------------------------------------
-	local coop = Build.Folder("Coop", outside)
-	local coopColor = Color3.fromRGB(170, 150, 120)
-	Build.Part({ Name = "CoopFloor", Size = Vector3.new(8, 0.5, 6), Position = Vector3.new(38, 0.25, 47), Color = WOOD, Material = Enum.Material.WoodPlanks, Parent = coop })
-	local function coopWall(x1: number, z1: number, x2: number, z2: number, openings: { Build.Opening })
-		Build.Wall(x1, z1, x2, z2, { Base = 0.5, Height = 5.5, Thickness = 0.4, Color = coopColor, Material = Enum.Material.WoodPlanks, Openings = openings, Parent = coop, Name = "CoopWall" })
-	end
-	coopWall(34, 44, 42, 44, { { At = 4, Width = 3.1, Bottom = 0.5, Top = 4.5 } })
-	coopWall(34, 50, 42, 50, {})
-	coopWall(34, 44, 34, 50, {})
-	coopWall(42, 44, 42, 50, {})
-	Build.Part({ Name = "CoopRoof", Size = Vector3.new(9.5, 0.4, 7.5), CFrame = CFrame.new(38, 6.6, 47) * CFrame.Angles(math.rad(-12), 0, 0), Color = Color3.fromRGB(80, 70, 60), Material = Enum.Material.CorrodedMetal, Parent = coop })
-	local coopDoor = Doors.Create({ Id = "Coop", Parent = coop, Hinge = Vector3.new(36.45, 0.5, 44), Direction = Vector3.xAxis, Width = 3.1, Height = 4, OpenAngle = 100, StartOpen = true, Thickness = 0.25, Color = Color3.fromRGB(140, 120, 90) })
-	refs.CoopDoor = coopDoor
-	refs.CoopSound = Build.Part({ Name = "Hens", Size = Vector3.one, Position = Vector3.new(38, 2, 48), Transparency = 1, CanCollide = false, CanQuery = false, Parent = coop })
-	for _, p in { Vector3.new(44, 0, 44), Vector3.new(50, 0, 44), Vector3.new(50, 0, 50), Vector3.new(44, 0, 50) } do
-		Build.Part({ Name = "RunPost", Size = Vector3.new(0.3, 3.5, 0.3), Position = p + Vector3.new(0, 1.75, 0), Color = WOOD, Parent = coop })
-	end
-	Build.Part({ Name = "RunWire", Size = Vector3.new(6, 3, 0.05), Position = Vector3.new(47, 1.5, 44), Color = Color3.fromRGB(150, 150, 150), Material = Enum.Material.ForceField, Transparency = 0.5, Parent = coop })
-	Build.Part({ Name = "RunWire", Size = Vector3.new(0.05, 3, 6), Position = Vector3.new(50, 1.5, 47), Color = Color3.fromRGB(150, 150, 150), Material = Enum.Material.ForceField, Transparency = 0.5, Parent = coop })
-
-	-- Woodpile ----------------------------------------------------------------------------------
-	local woodpile = Build.Model("Woodpile", outside)
-	local rng = Random.new(7)
-	for row = 0, 2 do
-		for i = 0, 4 - row do
-			Build.Part({
-				Name = "Log",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(3, 0.9, 0.9),
-				CFrame = CFrame.new(50, 0.45 + row * 0.8, -4 + i * 0.95 + row * 0.45) * CFrame.Angles(rng:NextNumber(-0.1, 0.1), 0, 0),
-				Color = Color3.fromRGB(110, 78, 50):Lerp(Color3.fromRGB(140, 104, 70), rng:NextNumber()),
-				Material = Enum.Material.Wood,
-				Parent = woodpile,
-			})
-		end
-	end
-	Build.Cylinder({ Name = "ChoppingBlock", Size = Vector3.new(2, 1.8, 2), Base = Vector3.new(46, 0, -1), Color = Color3.fromRGB(120, 92, 64), Material = Enum.Material.Wood, Parent = outside })
-	refs.Woodpile = woodpile
-
-	-- Fences, mailbox, power poles ----------------------------------------------------------
-	local fences = Build.Folder("Fences", outside)
-	for _, x in { -17.5, -6.5 } do
-		for z = -66, -146, -10 do
-			Build.Part({ Name = "FencePost", Size = Vector3.new(0.5, 4, 0.5), Position = Vector3.new(x, 1.5, z), Color = Color3.fromRGB(96, 80, 64), Material = Enum.Material.Wood, Parent = fences })
-			if z > -146 then
-				for _, y in { 1.6, 3 } do
-					Build.Part({ Name = "FenceRail", Size = Vector3.new(0.2, 0.3, 10), Position = Vector3.new(x, y, z - 5), Color = Color3.fromRGB(110, 92, 72), Material = Enum.Material.Wood, Parent = fences })
-				end
-			end
-		end
-	end
-	Build.Part({ Name = "MailboxPost", Size = Vector3.new(0.4, 3.6, 0.4), Position = Vector3.new(-4.5, 1.8, -151), Color = Color3.fromRGB(96, 80, 64), Parent = outside })
-	Build.Part({ Name = "Mailbox", Size = Vector3.new(1.2, 1.2, 2), Position = Vector3.new(-4.5, 4, -151), Color = Color3.fromRGB(60, 60, 64), Material = Enum.Material.Metal, Parent = outside })
-	local function pole(x: number, z: number)
-		Build.Cylinder({ Name = "PowerPole", Size = Vector3.new(1, 26, 1), Base = Vector3.new(x, -1, z), Color = Color3.fromRGB(72, 60, 50), Material = Enum.Material.Wood, Parent = outside })
-		Build.Part({ Name = "CrossArm", Size = Vector3.new(6, 0.4, 0.4), Position = Vector3.new(x, 23, z), Color = Color3.fromRGB(72, 60, 50), Material = Enum.Material.Wood, Parent = outside })
-	end
-	pole(4, -151)
-	pole(18, -96)
-	pole(36, -40)
-	local function wire(a: Vector3, b: Vector3)
-		Build.Part({ Name = "Wire", Size = Vector3.new(0.12, 0.12, (b - a).Magnitude), CFrame = CFrame.lookAt((a + b) / 2, b), Color = Color3.fromRGB(20, 20, 20), CanCollide = false, CanQuery = false, CastShadow = false, Parent = outside })
-	end
-	wire(Vector3.new(4, 23.2, -151), Vector3.new(18, 23.2, -96))
-	wire(Vector3.new(18, 23.2, -96), Vector3.new(36, 23.2, -40))
-	wire(Vector3.new(36, 23.2, -40), Vector3.new(30.6, 11, 1.5))
-
-	-- Trees ---------------------------------------------------------------------------------------
-	local trees = Build.Folder("Trees", outside)
-	local treeRng = Random.new(1031)
-	local glimpse = Vector2.new(52, 86)
-	local coopPos = Vector2.new(38, 42)
-	local placed = 0
-	local attempts = 0
-	while placed < 240 and attempts < 4000 do
-		attempts += 1
-		local x = treeRng:NextNumber(-130, 190)
-		local z = treeRng:NextNumber(-150, 175)
-		local p = Vector2.new(x, z)
-		local blocked = inRect(p, -70, -90, 125, 74) -- yard, house, barn
-			or inRect(p, -32, -170, 8, -80) -- driveway corridor
-			or (z > -168 and z < -152) -- road
-			or distToSegment(p, coopPos, glimpse) < 8
-			or (p - glimpse).Magnitude < 7
-		-- Keep the south fields sparse.
-		if not blocked and z < -90 and x > -70 and x < 125 then
-			blocked = treeRng:NextNumber() < 0.85
-		end
-		if not blocked then
-			tree(trees, x, z, treeRng)
-			placed += 1
-		end
-	end
-	refs.GlimpseSpot = CFrame.lookAt(Vector3.new(glimpse.X, 0, glimpse.Y), Vector3.new(coopPos.X, 0, coopPos.Y))
-
-	-- Invisible boundary so nobody walks off into the fog ------------------------------------
+	-- Invisible boundary so nobody walks off into the fog.
 	local bounds = Build.Folder("Bounds", outside)
+	local b = Terrain.Bounds
 	local function barrier(cx: number, cz: number, sx: number, sz: number)
-		Build.Part({ Name = "Barrier", Size = Vector3.new(sx, 80, sz), Position = Vector3.new(cx, 40, cz), Transparency = 1, CanQuery = false, CastShadow = false, Parent = bounds })
+		Build.Part({ Name = "Barrier", Size = Vector3.new(sx, 120, sz), Position = Vector3.new(cx, 50, cz), Transparency = 1, CanQuery = false, CastShadow = false, Parent = bounds })
 	end
-	barrier(-110, 0, 2, 350)
-	barrier(170, 0, 2, 350)
-	barrier(30, 168, 282, 2)
-	barrier(30, -170, 282, 2)
+	local w, d = b.Max.X - b.Min.X, b.Max.Y - b.Min.Y
+	local cx, cz = (b.Min.X + b.Max.X) / 2, (b.Min.Y + b.Max.Y) / 2
+	barrier(b.Min.X, cz, 2, d + 4)
+	barrier(b.Max.X, cz, 2, d + 4)
+	barrier(cx, b.Max.Y, w + 4, 2)
+	barrier(cx, b.Min.Y, w + 4, 2)
 end
 
 return Outdoor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="22">
+          <Properties>
+            <string name="Name">Props</string>
+            <string name="Source"><![CDATA[--!strict
+-- Static farm props, built once into workspace.Scenery: the windmill, grain silo, old tractor,
+-- stone well, clothesline, round hay bales, scarecrow, fences, power lines, mailbox and the
+-- county road's markings. None of these change during the story.
+
+local Build = require(script.Parent.Build)
+local Nature = require(script.Parent.Nature)
+local Terrain = require(script.Parent.Terrain)
+
+local Props = {}
+
+local M = Enum.Material
+type P = { [string]: any }
+type Section = { A: Vector2, B: Vector2, Open: boolean }
+
+local GALV = Color3.fromRGB(122, 122, 118)
+local WEATHERED = Color3.fromRGB(110, 98, 84)
+
+local function props(parent: Instance, name: string, colour: Color3, material: Enum.Material, extra: P?): P
+	local t: P = { Name = name, Color = colour, Material = material, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+local function box(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t = props(parent, name, colour, material or M.SmoothPlastic, extra)
+	t.Size = size
+	t.CFrame = cf
+	return Build.Part(t :: any)
+end
+
+-- Windmill -------------------------------------------------------------------------------------
+
+local function windmill(parent: Instance, base: CFrame)
+	local model = Build.Model("Windmill", parent)
+	local function w(x: number, y: number, z: number): Vector3
+		return base:PointToWorldSpace(Vector3.new(x, y, z))
+	end
+	local metal = props(model, "Tower", GALV, M.Metal)
+	local thin = props(model, "Brace", GALV, M.Metal, { CanQuery = false })
+	local height = 30
+	local function half(y: number): number
+		return 3 - 2.2 * (y / height)
+	end
+	local corners = { { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } }
+	for _, c in corners do
+		Build.Strut(w(c[1] * 3, -0.5, c[2] * 3), w(c[1] * 0.8, height, c[2] * 0.8), 0.35, 0.35, metal)
+	end
+	local levels = { 0.6, 7, 14, 21, 27 }
+	for li, y in levels do
+		local h = half(y)
+		for i, c in corners do
+			local n = corners[i % 4 + 1]
+			if li > 1 then
+				Build.Strut(w(c[1] * h, y, c[2] * h), w(n[1] * h, y, n[2] * h), 0.2, 0.2, thin)
+			end
+			-- Cross-bracing on the lower sections.
+			if li < 3 then
+				local y2 = levels[li + 1]
+				local h2 = half(y2)
+				Build.Strut(w(c[1] * h, y, c[2] * h), w(n[1] * h2, y2, n[2] * h2), 0.12, 0.12, thin)
+				Build.Strut(w(n[1] * h, y, n[2] * h), w(c[1] * h2, y2, c[2] * h2), 0.12, 0.12, thin)
+			end
+		end
+	end
+	box(model, "Platform", Vector3.new(2.8, 0.25, 2.8), base * CFrame.new(0, height, 0), WEATHERED, M.WoodPlanks)
+	box(model, "Gearbox", Vector3.new(1.2, 1.2, 2.6), base * CFrame.new(0, height + 1.2, -0.2), Color3.fromRGB(70, 70, 68), M.Metal)
+	Build.Strut(w(0, height, 0), w(0, 0.5, 0), 0.12, 0.12, thin) -- pump rod
+	Build.Strut(w(0, height + 1.2, 0.9), w(0, height + 1.2, 6.5), 0.18, 0.18, metal) -- tail boom
+	box(model, "TailVane", Vector3.new(0.06, 2.6, 3.4), base * CFrame.new(0, height + 1.5, 7.2), Color3.fromRGB(150, 146, 136), M.Metal)
+
+	-- The wheel. It turns (client-side) around the axle's Z axis.
+	local rotor = Build.Model("Wheel", model)
+	local axleCF = base * CFrame.new(0, height + 1.2, -1.8)
+	local axle = box(rotor, "Axle", Vector3.one * 0.3, axleCF, GALV, M.Metal, { Transparency = 1, CanCollide = false, CanQuery = false })
+	rotor.PrimaryPart = axle
+	Build.Disc(axleCF * CFrame.Angles(math.rad(90), 0, 0), 1.2, 0.8, props(rotor, "Hub", Color3.fromRGB(60, 60, 58), M.Metal))
+	local blades = 14
+	local bladeProps = props(rotor, "Blade", Color3.fromRGB(150, 148, 140), M.Metal, { CanCollide = false, CanQuery = false })
+	for i = 0, blades - 1 do
+		local theta = i / blades * math.pi * 2
+		local t = table.clone(bladeProps)
+		t.Size = Vector3.new(0.95, 3.4, 0.06)
+		t.CFrame = axleCF * CFrame.Angles(0, 0, theta) * CFrame.new(0, 2.9, 0) * CFrame.Angles(0, math.rad(28), 0)
+		Build.Part(t :: any)
+		local a = axleCF:PointToWorldSpace(Vector3.new(math.cos(theta) * 4.3, math.sin(theta) * 4.3, 0))
+		local nextTheta = (i + 1) / blades * math.pi * 2
+		local b = axleCF:PointToWorldSpace(Vector3.new(math.cos(nextTheta) * 4.3, math.sin(nextTheta) * 4.3, 0))
+		Build.Rod(a, b, 0.12, props(rotor, "Rim", GALV, M.Metal, { CanCollide = false, CanQuery = false }))
+	end
+	Build.Animate(rotor, "Spin", 1.1)
+
+	-- Stock tank the windmill pumps into.
+	local tankBase = w(5.5, -0.3, 1)
+	Build.Cylinder({ Name = "StockTank", Size = Vector3.new(6, 3.4, 6), Base = tankBase, Color = Color3.fromRGB(108, 110, 106), Material = M.CorrodedMetal, Parent = model })
+	Build.Cylinder({ Name = "TankRim", Size = Vector3.new(6.3, 0.3, 6.3), Base = tankBase + Vector3.new(0, 3.3, 0), Color = Color3.fromRGB(90, 90, 88), Material = M.Metal, Parent = model })
+	Build.Rod(w(0.2, 1.2, 0), w(2.6, 3.2, 0.8), 0.25, props(model, "Pipe", Color3.fromRGB(70, 60, 52), M.Metal))
+end
+
+-- Grain silo -----------------------------------------------------------------------------------
+
+local function silo(parent: Instance, x: number, z: number)
+	local model = Build.Model("Silo", parent)
+	local radius = 6.5
+	Build.Cylinder({ Name = "SiloBody", Size = Vector3.new(radius * 2, 40, radius * 2), Base = Vector3.new(x, -0.5, z), Color = Color3.fromRGB(152, 148, 140), Material = M.Concrete, Parent = model })
+	for y = 5, 35, 6 do
+		Build.Cylinder({ Name = "Hoop", Size = Vector3.new(radius * 2 + 0.3, 0.3, radius * 2 + 0.3), Base = Vector3.new(x, y, z), Color = Color3.fromRGB(70, 70, 72), Material = M.Metal, Parent = model })
+	end
+	Build.Ball(Vector3.new(x, 39.5, z), radius * 2, props(model, "Dome", Color3.fromRGB(118, 122, 126), M.CorrodedMetal))
+	Build.Cylinder({ Name = "Vent", Size = Vector3.new(1.2, 1.4, 1.2), Base = Vector3.new(x, 45.6, z), Color = Color3.fromRGB(90, 92, 94), Material = M.Metal, Parent = model })
+	-- Unloading chute down the side that faces the barn.
+	box(model, "Chute", Vector3.new(1.8, 41, 1.8), CFrame.new(x - radius - 0.7, 20, z), Color3.fromRGB(126, 122, 116), M.Metal)
+	Build.Strut(Vector3.new(x - radius - 0.7, 40.5, z), Vector3.new(x - 3, 43.6, z), 1.2, 1.2, props(model, "ChuteTop", Color3.fromRGB(126, 122, 116), M.Metal))
+end
+
+-- Tractor --------------------------------------------------------------------------------------
+
+local function tractor(parent: Instance, base: CFrame)
+	local model = Build.Model("Tractor", parent)
+	local function at(x: number, y: number, z: number): CFrame
+		return base * CFrame.new(x, y, z)
+	end
+	local paint = Color3.fromRGB(150, 52, 40)
+	local tire = Color3.fromRGB(28, 28, 28)
+	local rim = Color3.fromRGB(176, 170, 156)
+	for _, side in { -1, 1 } do
+		box(model, "RearTire", Vector3.new(1.5, 5.2, 5.2), at(side * 2.35, 2.6, 1.8), tire, M.Rubber, { Shape = Enum.PartType.Cylinder })
+		box(model, "RearRim", Vector3.new(1.55, 2.8, 2.8), at(side * 2.35, 2.6, 1.8), rim, M.Metal, { Shape = Enum.PartType.Cylinder })
+		box(model, "FrontTire", Vector3.new(0.8, 2.4, 2.4), at(side * 1.45, 1.2, -3.3), tire, M.Rubber, { Shape = Enum.PartType.Cylinder })
+		box(model, "FrontRim", Vector3.new(0.85, 1.2, 1.2), at(side * 1.45, 1.2, -3.3), rim, M.Metal, { Shape = Enum.PartType.Cylinder })
+		box(model, "Fender", Vector3.new(1.7, 0.2, 3.8), at(side * 2.35, 5.4, 1.8), paint, M.Metal)
+		box(model, "FenderSide", Vector3.new(0.2, 1.8, 3.8), at(side * 1.55, 4.6, 1.8), paint, M.Metal)
+		box(model, "Headlight", Vector3.new(0.4, 0.4, 0.2), at(side * 0.55, 3.25, -3.85), Color3.fromRGB(210, 205, 180), M.SmoothPlastic)
+	end
+	box(model, "Hood", Vector3.new(1.8, 1.8, 4.4), at(0, 2.7, -1.6), paint, M.Metal)
+	box(model, "Engine", Vector3.new(1.4, 1.1, 3.6), at(0, 1.5, -1.6), Color3.fromRGB(50, 48, 46), M.Metal)
+	box(model, "Grille", Vector3.new(1.6, 1.6, 0.2), at(0, 2.7, -3.82), Color3.fromRGB(46, 44, 42), M.DiamondPlate)
+	box(model, "FrontAxle", Vector3.new(2.6, 0.4, 0.5), at(0, 1.2, -3.3), Color3.fromRGB(46, 44, 42), M.Metal)
+	box(model, "Housing", Vector3.new(2.6, 2, 2.2), at(0, 2.4, 1.6), paint, M.Metal)
+	box(model, "Platform", Vector3.new(2.8, 0.2, 2), at(0, 3.45, 2.2), Color3.fromRGB(46, 44, 42), M.DiamondPlate)
+	box(model, "Seat", Vector3.new(1.2, 0.3, 1.1), at(0, 4.1, 2.3), Color3.fromRGB(30, 30, 30), M.Fabric)
+	box(model, "SeatBack", Vector3.new(1.2, 1, 0.25), at(0, 4.7, 2.85), Color3.fromRGB(30, 30, 30), M.Fabric)
+	box(model, "Hitch", Vector3.new(0.6, 0.4, 1), at(0, 1.6, 3.1), Color3.fromRGB(46, 44, 42), M.Metal)
+	local dark = props(model, "Steering", Color3.fromRGB(30, 30, 30), M.Metal)
+	Build.Rod(at(0, 3.5, 0.7).Position, at(0, 4.9, 1.2).Position, 0.15, dark)
+	Build.Disc(at(0, 4.95, 1.25) * CFrame.Angles(math.rad(-25), 0, 0), 1.1, 0.12, dark)
+	Build.Rod(at(0.55, 3.4, -2.6).Position, at(0.55, 5.9, -2.6).Position, 0.3, props(model, "Exhaust", Color3.fromRGB(36, 34, 32), M.CorrodedMetal))
+end
+
+-- Stone well -----------------------------------------------------------------------------------
+
+local function well(parent: Instance, base: CFrame)
+	local model = Build.Model("Well", parent)
+	local p = base.Position
+	Build.Cylinder({ Name = "WellWall", Size = Vector3.new(4.4, 2.6, 4.4), Base = p - Vector3.new(0, 0.3, 0), Color = Color3.fromRGB(118, 114, 106), Material = M.Cobblestone, Parent = model })
+	Build.Cylinder({ Name = "WellHole", Size = Vector3.new(3.4, 0.05, 3.4), Base = p + Vector3.new(0, 2.3, 0), Color = Color3.fromRGB(8, 8, 8), Material = M.SmoothPlastic, Parent = model })
+	local wood = props(model, "WellFrame", Color3.fromRGB(92, 74, 56), M.Wood)
+	for _, side in { -1, 1 } do
+		local foot = base:PointToWorldSpace(Vector3.new(side * 2, 0, 0))
+		Build.Strut(foot - Vector3.new(0, 0.5, 0), foot + Vector3.new(0, 5.6, 0), 0.4, 0.4, wood)
+	end
+	local roof = props(model, "WellRoof", Color3.fromRGB(78, 66, 56), M.WoodPlanks)
+	for _, side in { -1, 1 } do
+		local t = table.clone(roof)
+		t.Size = Vector3.new(5.4, 0.2, 2.7)
+		t.CFrame = base * CFrame.new(0, 6.05, side * 1.05) * CFrame.Angles(side * math.rad(36), 0, 0)
+		Build.Part(t :: any)
+	end
+	Build.Rod(base:PointToWorldSpace(Vector3.new(-2.3, 4.2, 0)), base:PointToWorldSpace(Vector3.new(2.3, 4.2, 0)), 0.35, wood)
+	Build.Strut(base:PointToWorldSpace(Vector3.new(2.4, 4.2, 0)), base:PointToWorldSpace(Vector3.new(2.4, 3.5, 0.6)), 0.15, 0.15, wood) -- crank
+	Build.Rod(base:PointToWorldSpace(Vector3.new(0, 4.05, 0)), base:PointToWorldSpace(Vector3.new(0, 3.4, 0)), 0.08, props(model, "Rope", Color3.fromRGB(150, 128, 96), M.Fabric, { CanQuery = false }))
+	Build.Cylinder({ Name = "Bucket", Size = Vector3.new(0.8, 0.8, 0.8), Base = base:PointToWorldSpace(Vector3.new(0, 2.6, 0)), Color = Color3.fromRGB(110, 112, 110), Material = M.CorrodedMetal, Parent = model })
+end
+
+-- Clothesline (the sheets sway; you can see them from the guest room) -----------------------
+
+local function clothesline(parent: Instance, x1: number, x2: number, z: number)
+	local model = Build.Model("Clothesline", parent)
+	local wood = props(model, "ClothesPost", Color3.fromRGB(150, 146, 136), M.Wood)
+	local lineY = 6.7
+	for _, x in { x1, x2 } do
+		Build.Strut(Vector3.new(x, -0.5, z), Vector3.new(x, 7, z), 0.4, 0.4, wood)
+		Build.Strut(Vector3.new(x, lineY, z - 1.3), Vector3.new(x, lineY, z + 1.3), 0.3, 0.3, wood)
+	end
+	local line = props(model, "Line", Color3.fromRGB(200, 200, 196), M.SmoothPlastic, { CanCollide = false, CanQuery = false, CastShadow = false })
+	for _, dz in { -0.7, 0.7 } do
+		Build.Rod(Vector3.new(x1, lineY + 0.15, z + dz), Vector3.new(x2, lineY + 0.15, z + dz), 0.06, line)
+	end
+	local washing = {
+		{ x = x1 + 6, dz = -0.7, w = 5.2, h = 4.4, colour = Color3.fromRGB(226, 224, 214), name = "Sheet" },
+		{ x = x1 + 13.5, dz = -0.7, w = 4.4, h = 3.8, colour = Color3.fromRGB(168, 186, 204), name = "Sheet" },
+		{ x = x1 + 9.5, dz = 0.7, w = 2.4, h = 2.8, colour = Color3.fromRGB(92, 106, 122), name = "Shirt" },
+		{ x = x1 + 18.5, dz = 0.7, w = 2, h = 2.6, colour = Color3.fromRGB(150, 54, 48), name = "Towel" },
+	}
+	for _, item in washing do
+		local hang = Build.Model("Washing", model)
+		local top = CFrame.new(item.x, lineY + 0.1, z + item.dz)
+		local pivot = box(hang, "Pivot", Vector3.one * 0.2, top, Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+		hang.PrimaryPart = pivot
+		box(hang, item.name, Vector3.new(item.w, item.h, 0.06), top * CFrame.new(0, -item.h / 2, 0), item.colour, M.Fabric, { CanCollide = false })
+		Build.Animate(hang, "Sway", 1.2 + math.random() * 0.5, if item.w > 3 then 0.12 else 0.16)
+	end
+end
+
+-- Hay bales and scarecrow --------------------------------------------------------------------
+
+local function roundBale(parent: Instance, x: number, z: number, yaw: number)
+	local cf = CFrame.new(x, 2.4, z) * CFrame.Angles(0, yaw, 0)
+	box(parent, "RoundBale", Vector3.new(4.6, 5.2, 5.2), cf, Color3.fromRGB(176, 150, 88), M.Grass, { Shape = Enum.PartType.Cylinder })
+	box(parent, "BaleCore", Vector3.new(4.7, 4.4, 4.4), cf, Color3.fromRGB(146, 120, 70), M.Grass, { Shape = Enum.PartType.Cylinder, CanQuery = false })
+end
+
+local function scarecrow(parent: Instance, base: CFrame)
+	local model = Build.Model("Scarecrow", parent)
+	local function at(x: number, y: number, z: number): CFrame
+		return base * CFrame.new(x, y, z)
+	end
+	local wood = props(model, "ScarecrowPost", Color3.fromRGB(96, 80, 62), M.Wood)
+	Build.Strut(at(0, -1, 0).Position, at(0, 8.2, 0).Position, 0.35, 0.35, wood)
+	Build.Strut(at(-2.8, 6.1, 0).Position, at(2.8, 6.1, 0).Position, 0.3, 0.3, wood)
+	local burlap = Color3.fromRGB(176, 152, 108)
+	local straw = Color3.fromRGB(206, 176, 96)
+	local head = box(model, "Head", Vector3.one * 1.6, at(0, 7.7, 0), burlap, M.Fabric, { Shape = Enum.PartType.Ball })
+	head.CastShadow = true
+	for _, side in { -1, 1 } do
+		box(model, "Eye", Vector3.new(0.22, 0.22, 0.05), at(side * 0.3, 7.9, -0.76), Color3.fromRGB(16, 14, 12))
+		box(model, "Sleeve", Vector3.new(2.2, 0.75, 0.75), at(side * 2, 6.05, 0), Color3.fromRGB(124, 44, 38), M.Fabric)
+		box(model, "Straw", Vector3.new(0.4, 0.6, 0.6), at(side * 3.25, 5.95, 0), straw, M.Grass)
+		box(model, "Leg", Vector3.new(0.75, 2.6, 0.75), at(side * 0.45, 2.6, 0), Color3.fromRGB(60, 74, 98), M.Fabric)
+		box(model, "Straw", Vector3.new(0.5, 0.4, 0.5), at(side * 0.45, 1.15, 0), straw, M.Grass)
+	end
+	box(model, "Mouth", Vector3.new(0.7, 0.06, 0.05), at(0, 7.35, -0.78), Color3.fromRGB(16, 14, 12))
+	box(model, "Shirt", Vector3.new(2, 2.4, 0.9), at(0, 5, 0), Color3.fromRGB(124, 44, 38), M.Fabric)
+	box(model, "Straw", Vector3.new(0.8, 0.3, 0.8), at(0, 6.9, 0), straw, M.Grass)
+	local hat = at(0, 8.45, 0) * CFrame.Angles(0.12, 0, 0.1)
+	local felt = props(model, "Hat", Color3.fromRGB(60, 48, 36), M.Fabric)
+	Build.Disc(hat, 2.6, 0.12, felt)
+	Build.Disc(hat * CFrame.new(0, 0.4, 0), 1.3, 0.8, felt)
+end
+
+-- Fences ---------------------------------------------------------------------------------------
+
+-- Split-rail fence through a list of corner points. `gaps` are {from, to} distances along the
+-- whole fence where it's left open.
+local function railFence(parent: Instance, points: { Vector2 }, gaps: { { number } }?)
+	local wood = props(parent, "Fence", WEATHERED, M.Wood)
+	local rng = Random.new(#points * 17)
+	-- Cut the fence into ~8-stud sections and work out which ones are left open.
+	local sections: { Section } = {}
+	local travelled = 0
+	for i = 1, #points - 1 do
+		local a, b = points[i], points[i + 1]
+		local len = (b - a).Magnitude
+		local count = math.max(1, math.ceil(len / 8))
+		for k = 0, count - 1 do
+			local t1, t2 = k / count, (k + 1) / count
+			local mid = travelled + len * (t1 + t2) / 2
+			local open = false
+			for _, g in gaps or {} do
+				if mid > g[1] and mid < g[2] then
+					open = true
+				end
+			end
+			table.insert(sections, { A = a:Lerp(b, t1), B = a:Lerp(b, t2), Open = open })
+		end
+		travelled += len
+	end
+	local function post(p: Vector2)
+		Build.Strut(Vector3.new(p.X, -0.5, p.Y), Vector3.new(p.X, 4.2, p.Y), 0.5, 0.5, wood)
+	end
+	for i, sec in sections do
+		if not sec.Open then
+			local before = sections[i - 1]
+			if not before or before.Open then
+				post(sec.A)
+			end
+			post(sec.B)
+			for _, y in { 1.7, 3.3 } do
+				local sag = rng:NextNumber(-0.15, 0.1)
+				Build.Strut(Vector3.new(sec.A.X, y, sec.A.Y), Vector3.new(sec.B.X, y + sag, sec.B.Y), 0.25, 0.35, wood)
+			end
+		end
+	end
+end
+
+-- Barbed-wire fence along a straight line, posts every ~9 studs.
+local function wireFence(parent: Instance, a: Vector2, b: Vector2)
+	local post = props(parent, "FencePost", Color3.fromRGB(56, 66, 52), M.Metal)
+	local wire = props(parent, "BarbedWire", Color3.fromRGB(90, 88, 84), M.Metal, { CanCollide = false, CanQuery = false, CastShadow = false })
+	local len = (b - a).Magnitude
+	local count = math.ceil(len / 9)
+	for k = 0, count do
+		local p = a:Lerp(b, k / count)
+		Build.Strut(Vector3.new(p.X, -0.6, p.Y), Vector3.new(p.X, 3.9, p.Y), 0.22, 0.22, post)
+	end
+	for _, y in { 2.1, 3.4 } do
+		Build.Rod(Vector3.new(a.X, y, a.Y), Vector3.new(b.X, y, b.Y), 0.06, wire)
+	end
+end
+
+-- Power lines ----------------------------------------------------------------------------------
+
+-- A wire that sags between two points.
+local function sagWire(parent: Instance, a: Vector3, b: Vector3, sag: number, segments: number)
+	local wire = props(parent, "PowerLine", Color3.fromRGB(22, 22, 22), M.SmoothPlastic, { CanCollide = false, CanQuery = false, CastShadow = false })
+	local function point(t: number): Vector3
+		return a:Lerp(b, t) - Vector3.new(0, sag * 4 * t * (1 - t), 0)
+	end
+	for i = 0, segments - 1 do
+		Build.Rod(point(i / segments), point((i + 1) / segments), 0.1, wire)
+	end
+end
+
+-- A utility pole; returns the tops of its insulators (left, middle, right across the crossarm).
+local function pole(parent: Instance, x: number, z: number, across: Vector3): { Vector3 }
+	local ground = Terrain.Height(x, z)
+	local wood = props(parent, "PowerPole", Color3.fromRGB(72, 60, 50), M.Wood)
+	Build.Cylinder({ Name = "PowerPole", Size = Vector3.new(1, 27, 1), Base = Vector3.new(x, ground - 1, z), Color = wood.Color, Material = M.Wood, Parent = parent })
+	local top = Vector3.new(x, ground + 23, z)
+	Build.Strut(top - across * 3.2, top + across * 3.2, 0.4, 0.4, wood)
+	local tips = {}
+	for _, offset in { -2.6, 0.4, 2.6 } do
+		local foot = top + across * offset + Vector3.new(0, 0.2, 0)
+		Build.Cylinder({ Name = "Insulator", Size = Vector3.new(0.35, 0.6, 0.35), Base = foot, Color = Color3.fromRGB(150, 160, 150), Material = M.Glass, Parent = parent })
+		table.insert(tips, foot + Vector3.new(0, 0.6, 0))
+	end
+	return tips
+end
+
+local function powerLines(parent: Instance)
+	local folder = Build.Folder("PowerLines", parent)
+	-- Along the county road, running off into the fog both ways.
+	local roadZ = -148.8
+	local across = Vector3.new(0, 0, 1)
+	local previous: { Vector3 }? = nil
+	local tap: { Vector3 } = {}
+	for x = -196, 254, 50 do
+		local tips = pole(folder, x, roadZ, across)
+		if x == 4 then
+			tap = tips
+		end
+		if previous then
+			for i = 1, 3 do
+				sagWire(folder, previous[i], tips[i], 1.4, 3)
+			end
+		end
+		previous = tips
+	end
+	-- The tap line up the driveway side of the yard to the house.
+	local function lineDir(a: Vector2, b: Vector2): Vector3
+		local d = (b - a).Unit
+		return Vector3.new(-d.Y, 0, d.X)
+	end
+	local p1 = Vector2.new(18, -96)
+	local p2 = Vector2.new(36, -40)
+	local tips1 = pole(folder, p1.X, p1.Y, lineDir(Vector2.new(4, roadZ), p1))
+	local tips2 = pole(folder, p2.X, p2.Y, lineDir(p1, p2))
+	sagWire(folder, tap[2], tips1[2], 1.6, 4)
+	sagWire(folder, tips1[2], tips2[2], 1.6, 4)
+	-- Transformer and the service drop to the house's meter.
+	Build.Cylinder({ Name = "Transformer", Size = Vector3.new(1.6, 2.4, 1.6), Base = Vector3.new(p2.X + 1.1, 18.5, p2.Y), Color = Color3.fromRGB(120, 124, 126), Material = M.Metal, Parent = folder })
+	sagWire(folder, tips2[2], Vector3.new(30.8, 11, -1.4), 1.2, 5)
+end
+
+-- Road, mailbox and signs ---------------------------------------------------------------------
+
+local function textOn(part: BasePart, face: Enum.NormalId, text: string, colour: Color3, background: Color3?)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 50
+	gui.LightInfluence = 1
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = if background then 0 else 1
+	label.BackgroundColor3 = background or Color3.new()
+	label.Text = text
+	label.TextColor3 = colour
+	label.TextScaled = true
+	label.Font = Enum.Font.GothamBold
+	label.Parent = gui
+	gui.Parent = part
+end
+
+local function roadside(parent: Instance)
+	local folder = Build.Folder("Roadside", parent)
+	local z = Terrain.RoadZ
+	-- Dashed centre line.
+	for x = -250, 310, 12 do
+		box(folder, "CentreLine", Vector3.new(6, 0.3, 0.35), CFrame.new(x, 0.05, z), Color3.fromRGB(196, 170, 70), M.SmoothPlastic, { CanCollide = false, CanQuery = false, CastShadow = false })
+	end
+	-- Mailbox at the end of the driveway.
+	local mx, mz = -4.5, -151.5
+	box(folder, "MailboxPost", Vector3.new(0.4, 4, 0.4), CFrame.new(mx, 1.6, mz), Color3.fromRGB(96, 80, 64), M.Wood)
+	local mailbox = box(folder, "Mailbox", Vector3.new(1.2, 0.9, 2), CFrame.new(mx, 3.95, mz - 0.1), Color3.fromRGB(64, 66, 70), M.Metal)
+	box(folder, "MailboxTop", Vector3.new(2, 1.2, 1.2), CFrame.new(mx, 4.4, mz - 0.1) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(64, 66, 70), M.Metal, { Shape = Enum.PartType.Cylinder })
+	box(folder, "MailboxFlag", Vector3.new(0.08, 0.35, 0.6), CFrame.new(mx + 0.66, 4.5, mz + 0.3), Color3.fromRGB(180, 40, 34), M.Metal)
+	textOn(mailbox, Enum.NormalId.Left, "WRENFIELD", Color3.fromRGB(230, 228, 220))
+	-- Deer crossing sign along the road.
+	local sx, sz = 40, -152.6
+	box(folder, "SignPost", Vector3.new(0.25, 7.5, 0.25), CFrame.new(sx, 3.2, sz), Color3.fromRGB(150, 150, 150), M.Metal)
+	box(folder, "DeerSign", Vector3.new(0.08, 2.6, 2.6), CFrame.new(sx - 0.1, 6.2, sz) * CFrame.Angles(math.rad(45), 0, 0), Color3.fromRGB(222, 186, 40), M.SmoothPlastic)
+	local label = box(folder, "DeerSignText", Vector3.new(0.05, 1.2, 2.3), CFrame.new(sx - 0.16, 6.2, sz), Color3.new(), M.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false })
+	textOn(label, Enum.NormalId.Left, "DEER\nCROSSING", Color3.fromRGB(20, 20, 20))
+end
+
+-- Driveway fence, pasture fence and the barbed wire along the road.
+local function fences(parent: Instance)
+	local folder = Build.Folder("Fences", parent)
+	for _, x in { -17.5, -6.5 } do
+		railFence(folder, { Vector2.new(x, -66), Vector2.new(x, -146) })
+	end
+	-- Pasture west of the driveway, with an open gateway on its north side.
+	railFence(folder, { Vector2.new(-104, -72), Vector2.new(-38, -72), Vector2.new(-38, -148) }, { { 46, 54 } })
+	wireFence(folder, Vector2.new(-108, -150.5), Vector2.new(-24, -150.5))
+	wireFence(folder, Vector2.new(10, -150.5), Vector2.new(168, -150.5))
+end
+
+function Props.Build(parent: Instance)
+	local farm = Build.Folder("FarmProps", parent)
+	windmill(farm, CFrame.lookAt(Vector3.new(-6, 0, 66), Vector3.new(-14, 0, 20)))
+	silo(farm, 112, 40)
+	tractor(farm, CFrame.lookAt(Vector3.new(78, 0, 2), Vector3.new(68, 0, 0)))
+	well(farm, CFrame.new(-58, 0, -6) * CFrame.Angles(0, math.rad(20), 0))
+	clothesline(farm, -26, -4, 38)
+	for _, b in { { -66, -96, 0.3 }, { -74, -104, 1.2 }, { -61, -118, 2.1 }, { -86, -90, 0.8 }, { -92, -126, 2.6 }, { -71, -136, 1.7 }, { -52, -130, 0.2 }, { -80, -116, 2.9 } } do
+		roundBale(farm, b[1], b[2], b[3])
+	end
+	local s = Nature.ScarecrowSpot
+	scarecrow(farm, CFrame.lookAt(Vector3.new(s.X, 0, s.Y), Vector3.new(40, 0, -20)))
+	fences(parent)
+	powerLines(parent)
+	roadside(parent)
+end
+
+return Props
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="23">
+          <Properties>
+            <string name="Name">Terrain</string>
+            <string name="Source"><![CDATA[--!strict
+-- The ground. A thick grass slab with:
+--   * leaf litter under the woods and worn dirt where people walk,
+--   * low rolling mounds in the woods and big hills on the horizon,
+--   * the driveway, the farm track to the cornfield, the county road,
+--   * a muddy farm pond in the west woods.
+-- The farmyard itself stays dead flat so doors, NPC routes and props all sit at y = 0.
+--
+-- Terrain is built once per server (it never changes during the story).
+
+local Terrain = {}
+
+export type Mound = { Center: Vector2, Radius: number, Top: number }
+export type Rect = { Min: Vector2, Max: Vector2 }
+
+-- Woods inside the play area (trees and mounds live here).
+Terrain.Woods = {
+	North = { Min = Vector2.new(-108, 76), Max = Vector2.new(168, 166) },
+	West = { Min = Vector2.new(-108, -66), Max = Vector2.new(-72, 74) },
+	East = { Min = Vector2.new(128, -58), Max = Vector2.new(168, 74) },
+} :: { [string]: Rect }
+
+-- The walkable area (matches the invisible barriers in Outdoor).
+Terrain.Bounds = { Min = Vector2.new(-110, -170), Max = Vector2.new(170, 168) } :: Rect
+
+Terrain.Pond = { Center = Vector2.new(-88, 38), Radius = 12 }
+Terrain.Glimpse = Vector2.new(52, 86) -- where the figure stands in Chapter 1
+Terrain.RoadZ = -160
+
+local function rectContains(r: Rect, p: Vector2, margin: number): boolean
+	return p.X - margin >= r.Min.X and p.X + margin <= r.Max.X and p.Y - margin >= r.Min.Y and p.Y + margin <= r.Max.Y
+end
+Terrain.RectContains = rectContains
+
+-- Distance from a point to the nearest point of a rectangle (0 inside it).
+local function distanceToRect(p: Vector2, r: Rect): number
+	local dx = math.max(r.Min.X - p.X, 0, p.X - r.Max.X)
+	local dz = math.max(r.Min.Y - p.Y, 0, p.Y - r.Max.Y)
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+-- How far a mound's bump reaches across the ground.
+local function footprint(m: Mound): number
+	return math.sqrt(math.max(2 * m.Radius * m.Top - m.Top * m.Top, 0))
+end
+
+local function generateMounds(): { Mound }
+	local rng = Random.new(4242)
+	local mounds: { Mound } = {}
+	local zones = { Terrain.Woods.North, Terrain.Woods.North, Terrain.Woods.West, Terrain.Woods.East }
+	local attempts = 0
+	while #mounds < 24 and attempts < 600 do
+		attempts += 1
+		local zone = zones[rng:NextInteger(1, #zones)]
+		local m: Mound = {
+			Center = Vector2.new(rng:NextNumber(zone.Min.X, zone.Max.X), rng:NextNumber(zone.Min.Y, zone.Max.Y)),
+			Radius = rng:NextNumber(10, 22),
+			Top = rng:NextNumber(1.2, 3.4),
+		}
+		local reach = footprint(m)
+		local ok = rectContains(zone, m.Center, reach + 1)
+			and (m.Center - Terrain.Glimpse).Magnitude > reach + 14
+			and (m.Center - Terrain.Pond.Center).Magnitude > reach + Terrain.Pond.Radius + 8
+		if ok then
+			table.insert(mounds, m)
+		end
+	end
+
+	-- Hills on the horizon: pushed out from the middle until they clear the play area.
+	local hillRng = Random.new(77)
+	local centre = Vector2.new(30, 0)
+	local count = 12
+	for i = 1, count do
+		local angle = (i / count) * math.pi * 2 + hillRng:NextNumber(-0.2, 0.2)
+		local dir = Vector2.new(math.cos(angle), math.sin(angle))
+		local hill: Mound = { Center = centre, Radius = hillRng:NextNumber(62, 92), Top = hillRng:NextNumber(16, 34) }
+		local reach = footprint(hill)
+		local distance = 120
+		while distance < 600 and distanceToRect(centre + dir * distance, Terrain.Bounds) < reach + 25 do
+			distance += 10
+		end
+		hill.Center = centre + dir * (distance + hillRng:NextNumber(0, 40))
+		if math.abs(hill.Center.Y - Terrain.RoadZ) > reach + 14 then
+			table.insert(mounds, hill)
+		end
+	end
+	return mounds
+end
+
+Terrain.Mounds = generateMounds()
+
+-- Height of the ground at (x, z). 0 everywhere except on mounds and hills.
+function Terrain.Height(x: number, z: number): number
+	local best = 0
+	local p = Vector2.new(x, z)
+	for _, m in Terrain.Mounds do
+		local d = (p - m.Center).Magnitude
+		if d < m.Radius then
+			local h = m.Top - m.Radius + math.sqrt(m.Radius * m.Radius - d * d)
+			if h > best then
+				best = h
+			end
+		end
+	end
+	return best
+end
+
+local built = false
+
+function Terrain.Build()
+	if built then
+		return
+	end
+	built = true
+	local terrain = workspace.Terrain
+	local M = Enum.Material
+	terrain:Clear()
+
+	-- Base slab: 20 studs thick so the pond can be dug out of it.
+	terrain:FillBlock(CFrame.new(30, -10, 0), Vector3.new(900, 20, 900), M.Grass)
+
+	-- Leaf litter under the woods, as overlapping round patches so the edges look natural.
+	local rng = Random.new(913)
+	local function patch(x: number, z: number, radius: number, material: Enum.Material)
+		terrain:FillCylinder(CFrame.new(x, -2, z), 4.1, radius, material)
+	end
+	for _, zone in Terrain.Woods do
+		local area = (zone.Max.X - zone.Min.X) * (zone.Max.Y - zone.Min.Y)
+		for _ = 1, math.floor(area / 260) do
+			patch(rng:NextNumber(zone.Min.X - 6, zone.Max.X + 6), rng:NextNumber(zone.Min.Y - 6, zone.Max.Y + 6), rng:NextNumber(8, 18), M.LeafyGrass)
+		end
+	end
+	-- Leaves outside the barriers too, under the far treeline.
+	for _ = 1, 140 do
+		local x = rng:NextNumber(-200, 260)
+		local z = rng:NextNumber(-250, 250)
+		if not rectContains(Terrain.Bounds, Vector2.new(x, z), -4) and math.abs(z - Terrain.RoadZ) > 16 then
+			patch(x, z, rng:NextNumber(12, 24), M.LeafyGrass)
+		end
+	end
+	-- Bare, trodden patches around the yard.
+	for _, spot in { { 48, -2, 6 }, { 38, 38, 5 }, { 56, 30, 7 }, { 32, -8, 4 }, { -50, -56, 5 }, { -6, 66, 4 }, { -58, -6, 4 } } do
+		patch(spot[1], spot[2], spot[3], M.Ground)
+	end
+
+	-- Rolling mounds and horizon hills.
+	for i, m in Terrain.Mounds do
+		local material = if m.Radius > 40 then M.Grass elseif i % 3 == 0 then M.Grass else M.LeafyGrass
+		terrain:FillBall(Vector3.new(m.Center.X, m.Top - m.Radius, m.Center.Y), m.Radius, material)
+	end
+
+	-- Dirt: driveway, parking, footpaths and the tractor track to the cornfield.
+	local function strip(from: Vector3, to: Vector3, width: number, material: Enum.Material)
+		local a = Vector3.new(from.X, -4, from.Z)
+		local b = Vector3.new(to.X, -4, to.Z)
+		terrain:FillBlock(CFrame.lookAt((a + b) / 2, b), Vector3.new(width, 8.2, (b - a).Magnitude + width * 0.5), material)
+	end
+	terrain:FillBlock(CFrame.new(-12, -4, -92), Vector3.new(9, 8.2, 128), M.Ground) -- driveway
+	terrain:FillBlock(CFrame.new(-19, -4, -44), Vector3.new(24, 8.2, 32), M.Ground) -- parking
+	strip(Vector3.new(34, 0, -8), Vector3.new(58, 0, 30), 5, M.Ground) -- side door to barn
+	strip(Vector3.new(34, 0, -8), Vector3.new(48, 0, -2), 3, M.Ground) -- side door to woodpile
+	strip(Vector3.new(42, 0, 28), Vector3.new(38, 0, 41), 3, M.Ground) -- yard to coop
+	strip(Vector3.new(58, 0, 2), Vector3.new(94, 0, -64), 6, M.Ground) -- tractor track
+	strip(Vector3.new(94, 0, -64), Vector3.new(94, 0, -140), 5, M.Ground) -- along the corn
+	patch(56, 30, 6, M.Mud) -- churned up in front of the barn doors
+
+	-- County road with gravel shoulders.
+	terrain:FillBlock(CFrame.new(30, -4, Terrain.RoadZ), Vector3.new(900, 8.2, 18), M.Ground)
+	terrain:FillBlock(CFrame.new(30, -4, Terrain.RoadZ), Vector3.new(900, 8.3, 13), M.Asphalt)
+
+	-- The pond: a muddy rim, dug out, then filled with water to just under the rim.
+	local pond = Vector3.new(Terrain.Pond.Center.X, 0, Terrain.Pond.Center.Y)
+	local r = Terrain.Pond.Radius
+	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -2, 0)), 4.1, r + 4, M.Mud)
+	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -2.6, 0)), 5.4, r, M.Air)
+	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -3.1, 0)), 4.4, r, M.Water)
+
+	-- Autumn colours.
+	terrain:SetMaterialColor(M.Grass, Color3.fromRGB(88, 96, 56))
+	terrain:SetMaterialColor(M.LeafyGrass, Color3.fromRGB(116, 86, 52))
+	terrain:SetMaterialColor(M.Ground, Color3.fromRGB(92, 76, 60))
+	terrain:SetMaterialColor(M.Mud, Color3.fromRGB(70, 58, 46))
+	terrain:SetMaterialColor(M.Asphalt, Color3.fromRGB(54, 54, 56))
+	pcall(function()
+		terrain.Decoration = true
+		terrain.WaterColor = Color3.fromRGB(34, 44, 38)
+		terrain.WaterTransparency = 0.35
+		terrain.WaterReflectance = 0.6
+		terrain.WaterWaveSize = 0.04
+		terrain.WaterWaveSpeed = 4
+	end)
+end
+
+return Terrain
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="24">
           <Properties>
             <string name="Name">Vehicles</string>
             <string name="Source"><![CDATA[--!strict
--- Blocky cars and trucks built from parts. `base` is a ground-level CFrame whose
--- LookVector is the direction the vehicle faces.
+-- Cars and pickups built from parts. `base` is a ground-level CFrame whose LookVector is the
+-- direction the vehicle faces. The story finds some parts by name, so keep these:
+--   Car:   Body, Cabin, Roof, Trunk
+--   Truck: Chassis, Hood, Cab
 
 local Build = require(script.Parent.Build)
 
@@ -2381,29 +4234,56 @@ export type Vehicle = {
 
 local Vehicles = {}
 
-local function wheel(model: Model, base: CFrame, x: number, z: number)
-	Build.Part({
-		Name = "Wheel",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.9, 2.3, 2.3),
-		CFrame = base * CFrame.new(x, 1.15, z),
-		Color = Color3.fromRGB(28, 28, 28),
+local M = Enum.Material
+local TIRE = Color3.fromRGB(26, 26, 26)
+local CHROME = Color3.fromRGB(170, 172, 174)
+local TRIM = Color3.fromRGB(40, 40, 42)
+local GLASS = Color3.fromRGB(34, 40, 46)
+
+local function part(model: Model, base: CFrame, name: string, size: Vector3, offset: CFrame, colour: Color3, material: Enum.Material?, extra: { [string]: any }?): Part
+	local t: { [string]: any } = {
+		Name = name,
+		Size = size,
+		CFrame = base * offset,
+		Color = colour,
+		Material = material or M.SmoothPlastic,
 		Parent = model,
-	})
+	}
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return Build.Part(t :: any)
+end
+
+local function wedge(model: Model, base: CFrame, name: string, size: Vector3, offset: CFrame, colour: Color3, material: Enum.Material?, extra: { [string]: any }?): WedgePart
+	local t: { [string]: any } = {
+		Name = name,
+		Size = size,
+		CFrame = base * offset,
+		Color = colour,
+		Material = material or M.SmoothPlastic,
+		Parent = model,
+	}
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return Build.Wedge(t :: any)
+end
+
+local function wheel(model: Model, base: CFrame, x: number, z: number, diameter: number, width: number)
+	local cf = CFrame.new(x, diameter / 2, z)
+	part(model, base, "Wheel", Vector3.new(width, diameter, diameter), cf, TIRE, M.Rubber, { Shape = Enum.PartType.Cylinder })
+	part(model, base, "Hubcap", Vector3.new(width + 0.06, diameter * 0.55, diameter * 0.55), cf, CHROME, M.Metal, { Shape = Enum.PartType.Cylinder, CanQuery = false })
 end
 
 local function headlights(model: Model, base: CFrame, frontZ: number, y: number, halfWidth: number): ({ BasePart }, { SpotLight })
 	local parts, lights = {}, {}
 	for _, side in { -1, 1 } do
-		local lamp = Build.Part({
-			Name = "Headlight",
-			Size = Vector3.new(0.9, 0.6, 0.15),
-			CFrame = base * CFrame.new(side * (halfWidth - 0.8), y, frontZ - 0.05),
-			Color = Color3.fromRGB(200, 200, 190),
-			Material = Enum.Material.SmoothPlastic,
-			CastShadow = false,
-			Parent = model,
-		})
+		local lamp = part(model, base, "Headlight", Vector3.new(0.9, 0.55, 0.15), CFrame.new(side * (halfWidth - 0.8), y, frontZ - 0.05), Color3.fromRGB(200, 200, 190), M.SmoothPlastic, { CastShadow = false })
 		local light = Build.SpotLight(lamp, Enum.NormalId.Front, 60, 50, 3, Color3.fromRGB(255, 240, 210))
 		light.Enabled = false
 		table.insert(parts, lamp)
@@ -2412,55 +4292,113 @@ local function headlights(model: Model, base: CFrame, frontZ: number, y: number,
 	return parts, lights
 end
 
+local function label(target: BasePart, face: Enum.NormalId, text: string, colour: Color3)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.LightInfluence = 1
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundTransparency = 1
+	t.Text = text
+	t.TextColor3 = colour
+	t.TextScaled = true
+	t.Font = Enum.Font.GothamBlack
+	t.Parent = gui
+	gui.Parent = target
+end
+
 function Vehicles.SetHeadlights(v: Vehicle, on: boolean)
-	for _, part in v.Headlights do
-		part.Material = if on then Enum.Material.Neon else Enum.Material.SmoothPlastic
-		part.Color = if on then Color3.fromRGB(255, 246, 220) else Color3.fromRGB(200, 200, 190)
+	for _, lamp in v.Headlights do
+		lamp.Material = if on then M.Neon else M.SmoothPlastic
+		lamp.Color = if on then Color3.fromRGB(255, 246, 220) else Color3.fromRGB(200, 200, 190)
 	end
 	for _, light in v.Lights do
 		light.Enabled = on
 	end
 end
 
-function Vehicles.Car(name: string, parent: Instance?, base: CFrame, color: Color3): Vehicle
+-- A small 90s/2000s sedan. style "Police" adds the sheriff's livery and push bar.
+function Vehicles.Car(name: string, parent: Instance?, base: CFrame, colour: Color3, style: string?): Vehicle
 	local model = Build.Model(name, parent)
-	local parts = {}
-	parts.Body = Build.Part({ Name = "Body", Size = Vector3.new(6, 2.2, 13), CFrame = base * CFrame.new(0, 1.9, 0), Color = color, Material = Enum.Material.Metal, Parent = model })
-	parts.Cabin = Build.Part({ Name = "Cabin", Size = Vector3.new(5.4, 1.9, 6.4), CFrame = base * CFrame.new(0, 3.95, 0.6), Color = Color3.fromRGB(34, 40, 44), Material = Enum.Material.Glass, Transparency = 0.15, Parent = model })
-	parts.Roof = Build.Part({ Name = "Roof", Size = Vector3.new(5.5, 0.25, 5.4), CFrame = base * CFrame.new(0, 5.0, 0.8), Color = color, Material = Enum.Material.Metal, Parent = model })
-	parts.Trunk = Build.Part({ Name = "Trunk", Size = Vector3.new(5.8, 0.2, 3.2), CFrame = base * CFrame.new(0, 3.05, 4.9), Color = color:Lerp(Color3.new(0, 0, 0), 0.1), Material = Enum.Material.Metal, Parent = model })
-	for _, side in { -1, 1 } do
-		Build.Part({ Name = "TailLight", Size = Vector3.new(1, 0.5, 0.1), CFrame = base * CFrame.new(side * 2.3, 2.5, 6.52), Color = Color3.fromRGB(140, 20, 20), Parent = model })
+	local parts: { [string]: BasePart } = {}
+	local glass = { Transparency = 0.25 }
+
+	parts.Body = part(model, base, "Body", Vector3.new(6, 1.6, 12.6), CFrame.new(0, 1.75, 0), colour, M.Metal)
+	part(model, base, "Hood", Vector3.new(5.8, 0.35, 3.6), CFrame.new(0, 2.62, -4.4) * CFrame.Angles(math.rad(-4), 0, 0), colour, M.Metal)
+	parts.Trunk = part(model, base, "Trunk", Vector3.new(5.8, 0.35, 2.8), CFrame.new(0, 2.7, 4.85), colour:Lerp(Color3.new(), 0.06), M.Metal)
+	wedge(model, base, "Windshield", Vector3.new(5.4, 1.7, 2.2), CFrame.new(0, 3.4, -2.1), GLASS, M.Glass, glass)
+	wedge(model, base, "RearWindow", Vector3.new(5.4, 1.7, 1.8), CFrame.new(0, 3.4, 2.9) * CFrame.Angles(0, math.pi, 0), GLASS, M.Glass, glass)
+	parts.Cabin = part(model, base, "Cabin", Vector3.new(5.3, 1.7, 3), CFrame.new(0, 3.4, 0.5), GLASS, M.Glass, { Transparency = 0.2 })
+	parts.Roof = part(model, base, "Roof", Vector3.new(5.5, 0.22, 3.1), CFrame.new(0, 4.36, 0.5), colour, M.Metal)
+	part(model, base, "Pillar", Vector3.new(5.42, 1.7, 0.22), CFrame.new(0, 3.4, 0.4), colour, M.Metal)
+	for _, z in { -6.5, 6.5 } do
+		part(model, base, "Bumper", Vector3.new(6.2, 0.55, 0.5), CFrame.new(0, 1.2, z), TRIM, M.SmoothPlastic)
 	end
-	for _, x in { -3, 3 } do
-		for _, z in { -4.2, 4.2 } do
-			wheel(model, base, x, z)
+	part(model, base, "Grille", Vector3.new(3.2, 0.5, 0.1), CFrame.new(0, 2.05, -6.33), TRIM, M.SmoothPlastic)
+	part(model, base, "Plate", Vector3.new(1.5, 0.6, 0.05), CFrame.new(0, 1.75, 6.33), Color3.fromRGB(226, 220, 200), M.SmoothPlastic, { CanQuery = false })
+	for _, side in { -1, 1 } do
+		part(model, base, "TailLight", Vector3.new(1.1, 0.45, 0.1), CFrame.new(side * 2.3, 2.2, 6.34), Color3.fromRGB(140, 20, 20), M.SmoothPlastic)
+		part(model, base, "Mirror", Vector3.new(0.3, 0.35, 0.5), CFrame.new(side * 3.1, 3, -2.6), colour, M.Metal, { CanQuery = false })
+		part(model, base, "DoorSeam", Vector3.new(0.05, 1.4, 0.06), CFrame.new(side * 3.01, 1.8, -0.6), TRIM, M.SmoothPlastic, { CanQuery = false })
+		part(model, base, "DoorSeam", Vector3.new(0.05, 1.4, 0.06), CFrame.new(side * 3.01, 1.8, 2.1), TRIM, M.SmoothPlastic, { CanQuery = false })
+		part(model, base, "Handle", Vector3.new(0.08, 0.12, 0.45), CFrame.new(side * 3.03, 2.2, -0.2), CHROME, M.Metal, { CanQuery = false })
+		for _, z in { -4, 4 } do
+			wheel(model, base, side * 2.75, z, 2.4, 0.9)
 		end
 	end
-	local hp, hl = headlights(model, base, -6.5, 2.4, 3)
+
+	if style == "Police" then
+		for _, side in { -1, 1 } do
+			local door = part(model, base, "Livery", Vector3.new(0.06, 1.45, 5.6), CFrame.new(side * 3.03, 1.75, 0.6), Color3.fromRGB(24, 24, 26), M.Metal, { CanQuery = false })
+			label(door, if side > 0 then Enum.NormalId.Right else Enum.NormalId.Left, "SHERIFF", Color3.fromRGB(214, 180, 90))
+		end
+		part(model, base, "PushBar", Vector3.new(4.6, 1.2, 0.3), CFrame.new(0, 1.7, -6.95), TRIM, M.Metal)
+	end
+
+	local hp, hl = headlights(model, base, -6.35, 2.15, 3)
 	return { Model = model, Headlights = hp, Lights = hl, Parts = parts }
 end
 
-function Vehicles.Truck(name: string, parent: Instance?, base: CFrame, color: Color3): Vehicle
+-- A full-size pickup. `beat` adds rust and a toolbox for the stranger's truck.
+function Vehicles.Truck(name: string, parent: Instance?, base: CFrame, colour: Color3, beat: boolean?): Vehicle
 	local model = Build.Model(name, parent)
-	local parts = {}
-	parts.Chassis = Build.Part({ Name = "Chassis", Size = Vector3.new(6.4, 1.2, 15), CFrame = base * CFrame.new(0, 1.6, 0), Color = Color3.fromRGB(30, 30, 30), Material = Enum.Material.Metal, Parent = model })
-	parts.Hood = Build.Part({ Name = "Hood", Size = Vector3.new(6.4, 2, 4.4), CFrame = base * CFrame.new(0, 3.2, -5.2), Color = color, Material = Enum.Material.Metal, Parent = model })
-	parts.Cab = Build.Part({ Name = "Cab", Size = Vector3.new(6.4, 4, 4), CFrame = base * CFrame.new(0, 4.2, -1), Color = color, Material = Enum.Material.Metal, Parent = model })
-	parts.Windshield = Build.Part({ Name = "Windshield", Size = Vector3.new(5.8, 1.7, 0.1), CFrame = base * CFrame.new(0, 5.1, -3.05), Color = Color3.fromRGB(30, 34, 38), Material = Enum.Material.Glass, Transparency = 0.2, Parent = model })
+	local parts: { [string]: BasePart } = {}
+	parts.Chassis = part(model, base, "Chassis", Vector3.new(6, 0.8, 14.8), CFrame.new(0, 1.5, 0), TRIM, M.Metal)
+	parts.Hood = part(model, base, "Hood", Vector3.new(6.4, 1.9, 4.6), CFrame.new(0, 3.15, -5.1), colour, M.Metal)
+	parts.Cab = part(model, base, "Cab", Vector3.new(6.4, 2, 4), CFrame.new(0, 3.2, -0.8), colour, M.Metal)
+	part(model, base, "CabGlass", Vector3.new(6.1, 1.8, 3.6), CFrame.new(0, 5.1, -0.6), GLASS, M.Glass, { Transparency = 0.2 })
+	part(model, base, "CabRoof", Vector3.new(6.3, 0.3, 3.8), CFrame.new(0, 6.15, -0.6), colour, M.Metal)
 	for _, side in { -1, 1 } do
-		Build.Part({ Name = "SideWindow", Size = Vector3.new(0.1, 1.6, 2.6), CFrame = base * CFrame.new(side * 3.22, 5.1, -1), Color = Color3.fromRGB(30, 34, 38), Material = Enum.Material.Glass, Transparency = 0.2, Parent = model })
-		Build.Part({ Name = "BedWall", Size = Vector3.new(0.3, 1.8, 6.4), CFrame = base * CFrame.new(side * 3.05, 3.1, 4.2), Color = color, Material = Enum.Material.Metal, Parent = model })
-		Build.Part({ Name = "TailLight", Size = Vector3.new(0.8, 0.5, 0.1), CFrame = base * CFrame.new(side * 2.6, 3, 7.55), Color = Color3.fromRGB(140, 20, 20), Parent = model })
-	end
-	Build.Part({ Name = "Tailgate", Size = Vector3.new(6.4, 1.8, 0.3), CFrame = base * CFrame.new(0, 3.1, 7.35), Color = color, Material = Enum.Material.Metal, Parent = model })
-	Build.Part({ Name = "Grille", Size = Vector3.new(5, 1.2, 0.1), CFrame = base * CFrame.new(0, 3, -7.45), Color = Color3.fromRGB(150, 150, 150), Material = Enum.Material.Metal, Parent = model })
-	for _, x in { -3.1, 3.1 } do
-		for _, z in { -4.8, 4.6 } do
-			wheel(model, base, x, z)
+		for _, z in { -2.3, 1 } do
+			part(model, base, "Pillar", Vector3.new(0.3, 1.8, 0.3), CFrame.new(side * 3, 5.1, z), colour, M.Metal)
+		end
+		part(model, base, "BedSide", Vector3.new(0.3, 1.9, 6.6), CFrame.new(side * 3.05, 3.3, 4.6), colour, M.Metal)
+		part(model, base, "TailLight", Vector3.new(0.34, 0.8, 0.12), CFrame.new(side * 3.05, 3.4, 7.96), Color3.fromRGB(140, 20, 20), M.SmoothPlastic)
+		part(model, base, "Mirror", Vector3.new(0.35, 0.5, 0.6), CFrame.new(side * 3.45, 4.6, -2.3), CHROME, M.Metal, { CanQuery = false })
+		part(model, base, "Step", Vector3.new(0.6, 0.2, 3.6), CFrame.new(side * 3.3, 1.6, -0.8), TRIM, M.Metal, { CanQuery = false })
+		for _, z in { -4.9, 4.9 } do
+			wheel(model, base, side * 3, z, 2.8, 1)
 		end
 	end
-	local hp, hl = headlights(model, base, -7.4, 3.3, 3.2)
+	part(model, base, "BedFloor", Vector3.new(6, 0.3, 6.6), CFrame.new(0, 2.35, 4.6), TRIM, M.DiamondPlate)
+	part(model, base, "BedFront", Vector3.new(6.4, 1.9, 0.3), CFrame.new(0, 3.3, 1.35), colour, M.Metal)
+	part(model, base, "Tailgate", Vector3.new(6.4, 1.9, 0.3), CFrame.new(0, 3.3, 7.85), colour, M.Metal)
+	part(model, base, "Grille", Vector3.new(3.4, 1.3, 0.12), CFrame.new(0, 3.1, -7.45), CHROME, M.Metal)
+	part(model, base, "FrontBumper", Vector3.new(6.8, 0.6, 0.6), CFrame.new(0, 1.9, -7.6), CHROME, M.Metal)
+	part(model, base, "RearBumper", Vector3.new(6.6, 0.5, 0.5), CFrame.new(0, 1.9, 8.15), CHROME, M.Metal)
+
+	if beat then
+		local rust = Color3.fromRGB(104, 58, 38)
+		local rng = Random.new(#name)
+		for _ = 1, 6 do
+			local side = if rng:NextNumber() < 0.5 then -1 else 1
+			local size = Vector3.new(0.05, rng:NextNumber(0.4, 0.9), rng:NextNumber(0.6, 1.6))
+			part(model, base, "Rust", size, CFrame.new(side * 3.22, rng:NextNumber(2.6, 3.8), rng:NextNumber(-6.5, 6.5)), rust, M.CorrodedMetal, { CanQuery = false })
+		end
+		part(model, base, "Toolbox", Vector3.new(5.8, 0.9, 1.2), CFrame.new(0, 4.7, 2.1), CHROME, M.DiamondPlate)
+	end
+
+	local hp, hl = headlights(model, base, -7.45, 3.3, 3.2)
 	return { Model = model, Headlights = hp, Lights = hl, Parts = parts }
 end
 
@@ -2468,7 +4406,7 @@ return Vehicles
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="25">
           <Properties>
             <string name="Name">Wardrobe</string>
             <string name="Source"><![CDATA[--!strict
@@ -2558,7 +4496,7 @@ return Wardrobe
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="22">
+      <Item class="ModuleScript" referent="26">
         <Properties>
           <string name="Name">Progress</string>
           <string name="Source"><![CDATA[--!strict
@@ -2624,7 +4562,7 @@ return Progress
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="23">
+      <Item class="ModuleScript" referent="27">
         <Properties>
           <string name="Name">Session</string>
           <string name="Source"><![CDATA[--!strict
@@ -3017,7 +4955,7 @@ return Session
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="24">
+      <Item class="ModuleScript" referent="28">
         <Properties>
           <string name="Name">Stalker</string>
           <string name="Source"><![CDATA[--!strict
@@ -3535,7 +5473,7 @@ return Stalker
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="25">
+      <Item class="ModuleScript" referent="29">
         <Properties>
           <string name="Name">Story</string>
           <string name="Source"><![CDATA[--!strict
@@ -3588,7 +5526,7 @@ end
 return Story
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="26">
+        <Item class="ModuleScript" referent="30">
           <Properties>
             <string name="Name">Caught</string>
             <string name="Source"><![CDATA[--!strict
@@ -3632,7 +5570,7 @@ return Caught
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="27">
+        <Item class="ModuleScript" referent="31">
           <Properties>
             <string name="Name">Chapter1</string>
             <string name="Source"><![CDATA[--!strict
@@ -3810,6 +5748,9 @@ return function(S: Session)
 	R.FireLogs.Transparency = 0
 	R.Fire.Enabled = true
 	R.FireLight.Enabled = true
+	if R.ChimneySmoke then
+		R.ChimneySmoke.Enabled = true
+	end
 	Audio.Loop("FireCrackle", R.FireLogs, true)
 	S:Complete("fire")
 	S:Spawn(function()
@@ -3853,7 +5794,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="28">
+        <Item class="ModuleScript" referent="32">
           <Properties>
             <string name="Name">Chapter2</string>
             <string name="Source"><![CDATA[--!strict
@@ -3985,7 +5926,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="29">
+        <Item class="ModuleScript" referent="33">
           <Properties>
             <string name="Name">Chapter3</string>
             <string name="Source"><![CDATA[--!strict
@@ -4378,7 +6319,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="30">
+        <Item class="ModuleScript" referent="34">
           <Properties>
             <string name="Name">Chapter4</string>
             <string name="Source"><![CDATA[--!strict
@@ -4675,7 +6616,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="31">
+        <Item class="ModuleScript" referent="35">
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
@@ -4741,7 +6682,7 @@ return Props
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="32">
+        <Item class="ModuleScript" referent="36">
           <Properties>
             <string name="Name">Telephone</string>
             <string name="Source"><![CDATA[--!strict
@@ -4842,15 +6783,15 @@ return Telephone
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="33">
+  <Item class="StarterPlayer" referent="37">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="34">
+    <Item class="StarterPlayerScripts" referent="38">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="35">
+      <Item class="LocalScript" referent="39">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -4868,6 +6809,7 @@ local Effects = require(script.Effects)
 local CameraController = require(script.CameraController)
 local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
+local Ambient = require(script.Ambient)
 local ViewModel = require(script.ViewModel)
 local Hud = require(script.UI.Hud)
 local Phone = require(script.UI.Phone)
@@ -4893,6 +6835,7 @@ task.spawn(function()
 end)
 
 CameraController.Start()
+Ambient.Start()
 
 Interactor.OnTargetChanged = Hud.SetPrompt
 
@@ -5035,7 +6978,133 @@ Movement.Blocked = true
 menuAction:FireServer("MenuReady")
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="36">
+        <Item class="ModuleScript" referent="40">
+          <Properties>
+            <string name="Name">Ambient</string>
+            <string name="Source"><![CDATA[--!strict
+-- Ambient motion for the world: the windmill turning, the porch swing and tire swing drifting,
+-- washing on the line, the hay rope in the barn, the hall clock's pendulum.
+--
+-- The server tags models "Spin" or "Sway" (see Map/Build.Animate) and never moves them; each
+-- client animates its own copy, so nothing is replicated every frame. A model's pivot (its
+-- PrimaryPart) is the axis:
+--   Spin: turns about the pivot's local Z at AnimSpeed radians per second, faster in gusts.
+--   Sway: swings about the pivot's local X by up to AnimAmount radians, at AnimSpeed.
+-- Models with the attribute Steady = true (the clock) ignore the wind.
+
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+
+local Ambient = {}
+
+-- Past this distance from the camera nothing is animated; it can't be seen moving in the dark.
+local MAX_DISTANCE = 300
+
+type Entry = {
+	Kind: string,
+	Base: CFrame,
+	Speed: number,
+	Amount: number,
+	Phase: number,
+	Steady: boolean,
+	Angle: number,
+}
+
+local entries: { [Model]: Entry } = {}
+
+local function number(model: Model, name: string, default: number): number
+	local v = model:GetAttribute(name)
+	return if type(v) == "number" then v else default
+end
+
+local function track(inst: Instance, kind: string)
+	if not inst:IsA("Model") then
+		return
+	end
+	local model = inst :: Model
+	if entries[model] then
+		return
+	end
+	if not model.PrimaryPart then
+		-- The tag can arrive before the model's parts have replicated; try again once they have.
+		model:GetPropertyChangedSignal("PrimaryPart"):Once(function()
+			track(model, kind)
+		end)
+		return
+	end
+	local phase = number(model, "AnimPhase", 0)
+	entries[model] = {
+		Kind = kind,
+		Base = model:GetPivot(),
+		Speed = number(model, "AnimSpeed", 1),
+		Amount = number(model, "AnimAmount", 0),
+		Phase = phase,
+		Steady = model:GetAttribute("Steady") == true,
+		Angle = phase,
+	}
+end
+
+local function untrack(inst: Instance)
+	if inst:IsA("Model") then
+		entries[inst :: Model] = nil
+	end
+end
+
+-- Wind strength, 0.5 to 1.2: slow swells with the odd gust on top.
+local function wind(t: number): number
+	local swell = 0.8 + 0.2 * math.sin(t * 0.21) + 0.1 * math.sin(t * 0.53 + 1.7)
+	local gust = math.max(0, math.sin(t * 0.087 + 0.4)) ^ 6 * 0.3
+	return math.clamp(swell + gust, 0.5, 1.2)
+end
+
+local started = false
+function Ambient.Start()
+	if started then
+		return
+	end
+	started = true
+	for _, kind in { "Spin", "Sway" } do
+		for _, inst in CollectionService:GetTagged(kind) do
+			track(inst, kind)
+		end
+		CollectionService:GetInstanceAddedSignal(kind):Connect(function(inst)
+			track(inst, kind)
+		end)
+		CollectionService:GetInstanceRemovedSignal(kind):Connect(untrack)
+	end
+
+	RunService.Heartbeat:Connect(function(dt)
+		local t = os.clock()
+		local w = wind(t)
+		local camera = workspace.CurrentCamera
+		local eye = if camera then camera.CFrame.Position else nil
+		for model, e in entries do
+			if not model.Parent then
+				entries[model] = nil
+				continue
+			end
+			if e.Kind == "Spin" then
+				-- Keep integrating even off-screen so the windmill doesn't jump when you turn round.
+				e.Angle = (e.Angle + dt * e.Speed * (if e.Steady then 1 else w)) % (math.pi * 2)
+			end
+			if eye and (e.Base.Position - eye).Magnitude > MAX_DISTANCE then
+				continue
+			end
+			if e.Kind == "Spin" then
+				model:PivotTo(e.Base * CFrame.Angles(0, 0, e.Angle))
+			else
+				local strength = if e.Steady then 1 else w
+				model:PivotTo(e.Base * CFrame.Angles(math.sin(t * e.Speed + e.Phase) * e.Amount * strength, 0, 0))
+			end
+		end
+	end)
+end
+
+return Ambient
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="41">
           <Properties>
             <string name="Name">Audio</string>
             <string name="Source"><![CDATA[--!strict
@@ -5127,7 +7196,7 @@ return Audio
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="37">
+        <Item class="ModuleScript" referent="42">
           <Properties>
             <string name="Name">CameraController</string>
             <string name="Source"><![CDATA[--!strict
@@ -5360,7 +7429,7 @@ return CameraController
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="38">
+        <Item class="ModuleScript" referent="43">
           <Properties>
             <string name="Name">Effects</string>
             <string name="Source"><![CDATA[--!strict
@@ -5511,7 +7580,7 @@ return Effects
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="39">
+        <Item class="ModuleScript" referent="44">
           <Properties>
             <string name="Name">Interactor</string>
             <string name="Source"><![CDATA[--!strict
@@ -5615,7 +7684,7 @@ return Interactor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="40">
+        <Item class="ModuleScript" referent="45">
           <Properties>
             <string name="Name">Movement</string>
             <string name="Source"><![CDATA[--!strict
@@ -5705,11 +7774,11 @@ return Movement
 ]]></string>
           </Properties>
         </Item>
-        <Item class="Folder" referent="41">
+        <Item class="Folder" referent="46">
           <Properties>
             <string name="Name">UI</string>
           </Properties>
-          <Item class="ModuleScript" referent="42">
+          <Item class="ModuleScript" referent="47">
             <Properties>
               <string name="Name">Hud</string>
               <string name="Source"><![CDATA[--!strict
@@ -6012,7 +8081,7 @@ return Hud
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="43">
+          <Item class="ModuleScript" referent="48">
             <Properties>
               <string name="Name">Kit</string>
               <string name="Source"><![CDATA[--!strict
@@ -6102,7 +8171,7 @@ return Kit
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="44">
+          <Item class="ModuleScript" referent="49">
             <Properties>
               <string name="Name">Phone</string>
               <string name="Source"><![CDATA[--!strict
@@ -6300,7 +8369,7 @@ return Phone
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="45">
+          <Item class="ModuleScript" referent="50">
             <Properties>
               <string name="Name">Screens</string>
               <string name="Source"><![CDATA[--!strict
@@ -6897,7 +8966,7 @@ return Screens
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="46">
+        <Item class="ModuleScript" referent="51">
           <Properties>
             <string name="Name">ViewModel</string>
             <string name="Source"><![CDATA[--!strict
@@ -7098,7 +9167,7 @@ return ViewModel
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="47">
+  <Item class="Workspace" referent="52">
     <Properties>
       <string name="Name">Workspace</string>
       <bool name="NeedsPivotMigration">false</bool>
