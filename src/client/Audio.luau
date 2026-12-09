@@ -1,0 +1,86 @@
+--!strict
+-- 2D sounds (stingers, UI, phone) and looping ambience/music, played only for this player.
+
+local SoundService = game:GetService("SoundService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Sounds = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Sounds"))
+
+local Audio = {}
+
+local folder = Instance.new("Folder")
+folder.Name = "ToldAudio"
+folder.Parent = SoundService
+
+local loops: { [string]: Sound } = {}
+
+local function make(name: string): Sound?
+	local def = Sounds[name]
+	if not def or def.Id == "" then
+		return nil
+	end
+	local sound = Instance.new("Sound")
+	sound.Name = name
+	sound.SoundId = def.Id
+	sound.Volume = def.Volume
+	sound.Looped = def.Looped == true
+	sound.PlaybackSpeed = def.Speed or 1
+	sound.Parent = folder
+	return sound
+end
+
+function Audio.Play(name: string, volumeScale: number?)
+	local sound = make(name)
+	if not sound then
+		return
+	end
+	if volumeScale then
+		sound.Volume *= volumeScale
+	end
+	sound.Looped = false
+	sound:Play()
+	sound.Ended:Once(function()
+		sound:Destroy()
+	end)
+	task.delay(30, function()
+		if sound.Parent then
+			sound:Destroy()
+		end
+	end)
+end
+
+function Audio.Loop(name: string, on: boolean, fade: number?)
+	local existing = loops[name]
+	local time = fade or 1.5
+	if on then
+		if existing then
+			return
+		end
+		local sound = make(name)
+		if not sound then
+			return
+		end
+		local target = sound.Volume
+		sound.Looped = true
+		sound.Volume = 0
+		sound:Play()
+		TweenService:Create(sound, TweenInfo.new(time), { Volume = target }):Play()
+		loops[name] = sound
+	elseif existing then
+		loops[name] = nil
+		local tween = TweenService:Create(existing, TweenInfo.new(time), { Volume = 0 })
+		tween:Play()
+		tween.Completed:Once(function()
+			existing:Destroy()
+		end)
+	end
+end
+
+function Audio.StopAll()
+	for name in loops do
+		Audio.Loop(name, false, 0.5)
+	end
+end
+
+return Audio
