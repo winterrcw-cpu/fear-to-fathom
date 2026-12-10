@@ -30,6 +30,36 @@ local function make(name: string): Sound?
 	return sound
 end
 
+-- A one-off sound out in the world at `position`, fading with distance (animals, mostly).
+function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?)
+	local sound = make(name)
+	if not sound then
+		return
+	end
+	local holder = Instance.new("Attachment")
+	holder.Name = name
+	holder.Position = position
+	holder.Parent = workspace.Terrain
+	sound.Parent = holder
+	sound.Looped = false
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.RollOffMinDistance = 10
+	sound.RollOffMaxDistance = 150
+	if volumeScale then
+		sound.Volume *= volumeScale
+	end
+	sound.PlaybackSpeed *= pitch or 1
+	sound:Play()
+	sound.Ended:Once(function()
+		holder:Destroy()
+	end)
+	task.delay(30, function()
+		if holder.Parent then
+			holder:Destroy()
+		end
+	end)
+end
+
 function Audio.Play(name: string, volumeScale: number?)
 	local sound = make(name)
 	if not sound then

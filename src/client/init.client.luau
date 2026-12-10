@@ -14,6 +14,7 @@ local CameraController = require(script.CameraController)
 local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
+local Livestock = require(script.Livestock)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
 local TouchControls = require(script.TouchControls)
@@ -42,6 +43,7 @@ end)
 
 CameraController.Start()
 Ambient.Start()
+Livestock.Start()
 
 Hud.TouchMode = TouchControls.Active
 Interactor.OnTargetChanged = function(prompt)

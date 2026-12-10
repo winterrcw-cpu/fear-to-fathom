@@ -26,6 +26,8 @@ export type Door = {
 	CanOpen: ((player: Player) -> (boolean, string?))?,
 	-- Return false to refuse locking/unlocking.
 	CanLock: ((player: Player) -> (boolean, string?))?,
+	-- What the player thinks when they try it while it's locked (default "It's locked.").
+	LockedMessage: string?,
 	LockParts: { BasePart },
 }
 
@@ -205,7 +207,7 @@ function Doors.Create(spec: DoorSpec): Door
 		if not door.IsOpen then
 			if door.Locked then
 				Audio.Play("DoorLocked", panel)
-				say(player, "It's locked.")
+				say(player, door.LockedMessage or "It's locked.")
 				return
 			end
 			if door.CanOpen then

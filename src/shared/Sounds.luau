@@ -56,6 +56,12 @@ local Sounds: { [string]: SoundDef } = {
 	TruckIdle = { Id = "", Volume = 0.4, Looped = true, Hint = "old truck idling" },
 	Owl = { Id = "", Volume = 0.4, Hint = "owl hoot" },
 	Hens = { Id = "", Volume = 0.4, Hint = "chickens clucking" },
+	-- Farm animals, played out in the world by client/Livestock.
+	Moo = { Id = "", Volume = 0.7, Hint = "cow moo" },
+	Whinny = { Id = "", Volume = 0.6, Hint = "horse whinny / nicker" },
+	PigGrunt = { Id = "", Volume = 0.5, Hint = "pig grunt / oink" },
+	Bleat = { Id = "", Volume = 0.5, Hint = "sheep bleat" },
+	Cluck = { Id = "", Volume = 0.45, Hint = "single chicken cluck" },
 	ClothRustle = { Id = "", Volume = 0.4, Hint = "clothes rustle" },
 	PourFood = { Id = "", Volume = 0.5, Hint = "pouring dry food in bowl" },
 	Typewriter = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.08, Hint = "typewriter key" },

@@ -108,6 +108,28 @@ function Build.SpotLight(parent: Instance, face: Enum.NormalId, range: number, a
 	return light
 end
 
+-- Text painted on one face of a part (signs, labels, plates). Returns the label so callers
+-- can restyle it.
+function Build.Label(part: BasePart, face: Enum.NormalId, text: string, colour: Color3, font: Enum.Font?, background: Color3?): TextLabel
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 60
+	gui.LightInfluence = 1
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(0.94, 0.86)
+	label.Position = UDim2.fromScale(0.03, 0.07)
+	label.BackgroundTransparency = if background then 0 else 1
+	label.BackgroundColor3 = background or Color3.new()
+	label.Text = text
+	label.TextColor3 = colour
+	label.TextScaled = true
+	label.Font = font or Enum.Font.GothamBold
+	label.Parent = gui
+	gui.Parent = part
+	return label
+end
+
 export type Opening = {
 	At: number, -- distance along the wall to the opening's centre
 	Width: number,

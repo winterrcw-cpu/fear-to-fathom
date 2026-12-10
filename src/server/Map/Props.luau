@@ -10,6 +10,9 @@ local Meshes = require(script.Parent.Meshes)
 
 local Props = {}
 
+-- The mailbox at the end of the driveway, for the story to hang a "Look" on.
+Props.Mailbox = nil :: BasePart?
+
 local M = Enum.Material
 type P = { [string]: any }
 type Section = { A: Vector2, B: Vector2, Open: boolean }
@@ -292,6 +295,8 @@ local function railFence(parent: Instance, points: { Vector2 }, gaps: { { number
 	end
 end
 
+Props.RailFence = railFence
+
 -- Barbed-wire fence along a straight line, posts every ~9 studs.
 local function wireFence(parent: Instance, a: Vector2, b: Vector2)
 	local post = props(parent, "FencePost", Color3.fromRGB(56, 66, 52), M.Metal)
@@ -405,6 +410,12 @@ local function roadside(parent: Instance)
 	box(folder, "MailboxTop", Vector3.new(2, 1.2, 1.2), CFrame.new(mx, 4.4, mz - 0.1) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(64, 66, 70), M.Metal, { Shape = Enum.PartType.Cylinder })
 	box(folder, "MailboxFlag", Vector3.new(0.08, 0.35, 0.6), CFrame.new(mx + 0.66, 4.5, mz + 0.3), Color3.fromRGB(180, 40, 34), M.Metal)
 	textOn(mailbox, Enum.NormalId.Left, "WRENFIELD", Color3.fromRGB(230, 228, 220))
+	-- Stuffed so full the door won't shut: a week of mail nobody's collected.
+	box(folder, "MailboxDoor", Vector3.new(1.2, 0.9, 0.08), CFrame.new(mx, 3.6, mz - 1.25) * CFrame.Angles(math.rad(-70), 0, 0), Color3.fromRGB(64, 66, 70), M.Metal, { CanQuery = false })
+	for i, c in { Color3.fromRGB(236, 232, 220), Color3.fromRGB(214, 200, 160), Color3.fromRGB(230, 226, 214) } do
+		box(folder, "Mail", Vector3.new(0.9, 0.05, 0.7), CFrame.new(mx + (i - 2) * 0.12, 3.75 + i * 0.07, mz - 1.2) * CFrame.Angles(0, (i - 2) * 0.3, 0), c, M.SmoothPlastic, { CanQuery = false, CanCollide = false })
+	end
+	Props.Mailbox = mailbox
 	-- Deer crossing sign along the road.
 	local sx, sz = 40, -152.6
 	box(folder, "SignPost", Vector3.new(0.25, 7.5, 0.25), CFrame.new(sx, 3.2, sz), Color3.fromRGB(150, 150, 150), M.Metal)

@@ -389,6 +389,12 @@ local Sounds: { [string]: SoundDef } = {
 	TruckIdle = { Id = "", Volume = 0.4, Looped = true, Hint = "old truck idling" },
 	Owl = { Id = "", Volume = 0.4, Hint = "owl hoot" },
 	Hens = { Id = "", Volume = 0.4, Hint = "chickens clucking" },
+	-- Farm animals, played out in the world by client/Livestock.
+	Moo = { Id = "", Volume = 0.7, Hint = "cow moo" },
+	Whinny = { Id = "", Volume = 0.6, Hint = "horse whinny / nicker" },
+	PigGrunt = { Id = "", Volume = 0.5, Hint = "pig grunt / oink" },
+	Bleat = { Id = "", Volume = 0.5, Hint = "sheep bleat" },
+	Cluck = { Id = "", Volume = 0.45, Hint = "single chicken cluck" },
 	ClothRustle = { Id = "", Volume = 0.4, Hint = "clothes rustle" },
 	PourFood = { Id = "", Volume = 0.5, Hint = "pouring dry food in bowl" },
 	Typewriter = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.08, Hint = "typewriter key" },
@@ -943,6 +949,8 @@ export type Door = {
 	CanOpen: ((player: Player) -> (boolean, string?))?,
 	-- Return false to refuse locking/unlocking.
 	CanLock: ((player: Player) -> (boolean, string?))?,
+	-- What the player thinks when they try it while it's locked (default "It's locked.").
+	LockedMessage: string?,
 	LockParts: { BasePart },
 }
 
@@ -1122,7 +1130,7 @@ function Doors.Create(spec: DoorSpec): Door
 		if not door.IsOpen then
 			if door.Locked then
 				Audio.Play("DoorLocked", panel)
-				say(player, "It's locked.")
+				say(player, door.LockedMessage or "It's locked.")
 				return
 			end
 			if door.CanOpen then
@@ -1452,6 +1460,7 @@ local Terrain = require(script.Terrain)
 local Meshes = require(script.Meshes)
 local Nature = require(script.Nature)
 local Props = require(script.Props)
+local Farmyard = require(script.Farmyard)
 local Build = require(script.Build)
 local Doors = require(script.Parent.Doors)
 
@@ -1498,6 +1507,9 @@ local NODES: { [string]: Vector3 } = {
 	BackWest = Vector3.new(-42, 0, 28),
 	BarnDoor = Vector3.new(56, 0, 30),
 	BarnInside = Vector3.new(70, 0, 30),
+	BarnBack = Vector3.new(90, 0, 30),
+	BarnTack = Vector3.new(66, 0, 44),
+	BarnFeed = Vector3.new(92, 0, 44),
 	CoopFront = Vector3.new(38, 0, 39),
 }
 
@@ -1537,6 +1549,9 @@ local EDGES = {
 	{ "YardEast", "YardNE" },
 	{ "YardNE", "BarnDoor" },
 	{ "BarnDoor", "BarnInside" },
+	{ "BarnInside", "BarnBack" },
+	{ "BarnInside", "BarnTack" },
+	{ "BarnBack", "BarnFeed" },
 	{ "YardNE", "CoopFront" },
 	{ "YardNE", "YardN" },
 	{ "YardN", "GuestOut" },
@@ -1577,6 +1592,7 @@ local function buildScenery()
 	local scenery = Build.Folder("Scenery", nil)
 	Nature.Build(scenery)
 	Props.Build(scenery)
+	Farmyard.Build(scenery)
 	scenery.Parent = workspace
 end
 
@@ -1610,7 +1626,8 @@ function Map.Build(): { [string]: any }
 
 	refs.Graph = buildGraph()
 	refs.Spawns = {
-		Start = CFrame.lookAt(Vector3.new(-17, 3.2, -60), Vector3.new(-17, 3.2, -20)),
+		-- Beside the driver's door of the broken-down car, looking up the driveway.
+		Start = CFrame.lookAt(Vector3.new(3.5, 3.2, -159), Vector3.new(-12, 3.2, -120)),
 		Bed = CFrame.lookAt(Vector3.new(-17.5, 4.2, 14.5), Vector3.new(-17.5, 4.2, 4)),
 		Menu = CFrame.lookAt(Vector3.new(-48, 11, -88), Vector3.new(-6, 4, -12)),
 		Peephole = CFrame.lookAt(Vector3.new(-12, 6.2, -20.5), Vector3.new(-12, 5.2, -26)),
@@ -1618,6 +1635,7 @@ function Map.Build(): { [string]: any }
 		GrabPoint = CFrame.lookAt(Vector3.new(-12, 4, -17.5), Vector3.new(-12, 4, -24)),
 	}
 	refs.Doors = Doors.All
+	refs.Mailbox = Props.Mailbox
 	map.Parent = workspace
 	return refs
 end
@@ -1631,6 +1649,328 @@ return Map
 ]]></string>
         </Properties>
         <Item class="ModuleScript" referent="18">
+          <Properties>
+            <string name="Name">BarnRooms</string>
+            <string name="Source"><![CDATA[--!strict
+-- The barn's ground floor rooms. The big doors open onto an aisle (z 24..36) that runs the
+-- length of the barn; the stalker walks it, so everything here stays to the sides:
+--
+--   z=50 +-----------+----------+---------------+
+--        | Tack room |   hay    |   Feed room   |    (the loft is above x 80..100)
+--        | (his)     |  ladder  |               |
+--   z=38 +----D------+          +-----D---------+
+--        |                 aisle                |  <- big doors on the west wall
+--   z=20 +-tools-+-stall--+-stall--+  generator  |
+--        |       |Juniper | Daisy  |             |
+--   z=10 +-------+--------+--------+-------------+
+--       x=60    68       76       84           100
+--
+-- The tack room is padlocked until the power goes out. It's where he keeps what he takes.
+
+local Build = require(script.Parent.Build)
+local Doors = require(script.Parent.Parent.Doors)
+
+local BarnRooms = {}
+
+local M = Enum.Material
+local WOOD = Color3.fromRGB(108, 80, 54)
+local PLANK = Color3.fromRGB(98, 74, 52)
+local STRAW = Color3.fromRGB(196, 168, 98)
+local NOHIT = { CanQuery = false, CanCollide = false, CastShadow = false }
+local SOFT = { CanQuery = false, CastShadow = false }
+
+type P = { [string]: any }
+
+local function box(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t: P = { Name = name, Size = size, CFrame = cf, Color = colour, Material = material or M.SmoothPlastic, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return Build.Part(t :: any)
+end
+
+local function look(parent: Instance, name: string, colour: Color3, material: Enum.Material, extra: P?): P
+	local t: P = { Name = name, Color = colour, Material = material, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+-- A plank partition wall inside the barn, optionally with a doorway `doorAt` studs along it.
+local function partition(parent: Instance, name: string, x1: number, z1: number, x2: number, z2: number, height: number, doorAt: number?)
+	Build.Wall(x1, z1, x2, z2, {
+		Base = 0.2,
+		Height = height,
+		Thickness = 0.4,
+		Color = PLANK,
+		Material = M.WoodPlanks,
+		Openings = if doorAt then { { At = doorAt, Width = 4, Bottom = 0.2, Top = 7.6 } } else nil,
+		Parent = parent,
+		Name = name,
+	})
+end
+
+-- A flat part at `pos` whose front face (the one Build.Label paints) points along `facing`.
+local function facingPart(parent: Instance, name: string, size: Vector3, pos: Vector3, facing: Vector3, colour: Color3, material: Enum.Material?, extra: P?): Part
+	return box(parent, name, size, CFrame.lookAt(pos, pos + facing), colour, material, extra)
+end
+
+-- Stalls --------------------------------------------------------------------------------------
+
+local function stalls(barn: Instance)
+	local f = Build.Folder("Stalls", barn)
+	local wood = Color3.fromRGB(116, 86, 58)
+	for _, x in { 68, 76, 84 } do
+		box(f, "StallWall", Vector3.new(0.4, 5, 9.5), CFrame.new(x, 2.7, 15.25), wood, M.WoodPlanks)
+		box(f, "StallPost", Vector3.new(0.6, 7.4, 0.6), CFrame.new(x, 3.9, 20), WOOD, M.Wood)
+		box(f, "StallCap", Vector3.new(0.6, 0.3, 9.6), CFrame.new(x, 5.35, 15.25), WOOD, M.Wood, SOFT)
+	end
+	local iron = Color3.fromRGB(44, 42, 40)
+	for _, s in { { X = 72, Name = "JUNIPER" }, { X = 80, Name = "DAISY" } } do
+		-- A chest-high front with a gate in it, so the animals can put their heads over.
+		box(f, "StallFront", Vector3.new(7.4, 4.2, 0.3), CFrame.new(s.X, 2.3, 20), wood, M.WoodPlanks)
+		box(f, "StallFrontCap", Vector3.new(7.6, 0.25, 0.5), CFrame.new(s.X, 4.5, 20), WOOD, M.Wood, SOFT)
+		for _, y in { 1.2, 3.4 } do
+			box(f, "GateStrap", Vector3.new(1.6, 0.18, 0.05), CFrame.new(s.X + 1.6, y, 20.18), iron, M.Metal, NOHIT)
+		end
+		box(f, "GateLatch", Vector3.new(0.5, 0.25, 0.12), CFrame.new(s.X - 1.3, 2.6, 20.2), iron, M.Metal, NOHIT)
+		box(f, "GateSeam", Vector3.new(0.06, 4.0, 0.05), CFrame.new(s.X - 1.6, 2.3, 20.17), Color3.fromRGB(60, 44, 30), M.Wood, NOHIT)
+		local plate = facingPart(f, "NamePlate", Vector3.new(2.2, 0.55, 0.06), Vector3.new(s.X, 3.7, 20.2), Vector3.zAxis, Color3.fromRGB(200, 190, 160), M.Wood, NOHIT)
+		Build.Label(plate, Enum.NormalId.Front, s.Name, Color3.fromRGB(70, 40, 30), Enum.Font.Antique)
+
+		box(f, "Bedding", Vector3.new(7.5, 0.15, 9.2), CFrame.new(s.X, 0.28, 15.25), STRAW, M.Grass, NOHIT)
+		-- Hay rack on the back wall, and a water bucket in the corner.
+		Build.Wedge({ Name = "HayRack", Size = Vector3.new(3.4, 1.6, 1.2), CFrame = CFrame.new(s.X, 4.4, 11.2) * CFrame.Angles(0, math.pi, math.pi), Color = WOOD, Material = M.Wood, Parent = f })
+		box(f, "RackHay", Vector3.new(3.2, 0.5, 1), CFrame.new(s.X, 5.1, 11.15), STRAW, M.Grass, SOFT)
+		Build.Cylinder({ Name = "WaterBucket", Size = Vector3.new(1.2, 1.2, 1.2), Base = Vector3.new(s.X + 2.8, 0.35, 11.4), Color = Color3.fromRGB(130, 134, 134), Material = M.CorrodedMetal, Parent = f })
+	end
+end
+
+-- Tack room (his) ----------------------------------------------------------------------------
+
+local PLATES = {
+	{ "OHIO", "5KD 219" },
+	{ "MISSOURI", "PL4 0T2" },
+	{ "IOWA", "771 BRT" },
+	{ "KANSAS", "WQK 503" },
+	{ "NEBRASKA", "3-B114" },
+	{ "INDIANA", "41D 883" },
+	{ "ILLINOIS", "J88 1204" },
+	{ "KENTUCKY", "620 RFE" },
+	{ "TEXAS", "VK9 L22" },
+	{ "ARKANSAS", "185 TNA" },
+	{ "TENNESSEE", "2F7 W90" },
+}
+
+local function tackRoom(barn: Instance, refs: { [string]: any })
+	local room = Build.Folder("TackRoom", barn)
+	partition(room, "TackWall", 72, 38, 72, 50, 8.6)
+	partition(room, "TackWall", 60, 38, 72, 38, 8.6, 7)
+	box(room, "TackCeiling", Vector3.new(12, 0.3, 12), CFrame.new(66, 8.95, 44), PLANK, M.WoodPlanks)
+
+	local sign = facingPart(room, "KeepOut", Vector3.new(3, 0.8, 0.08), Vector3.new(67, 8.2, 37.74), -Vector3.zAxis, Color3.fromRGB(124, 104, 80), M.Wood, NOHIT)
+	Build.Label(sign, Enum.NormalId.Front, "KEEP OUT", Color3.fromRGB(150, 26, 22), Enum.Font.Antique)
+
+	Doors.Create({ Id = "Tack", Parent = room, Hinge = Vector3.new(65, 0.2, 38), Direction = Vector3.xAxis, Width = 4, Height = 7.4, OpenAngle = -100, Locked = true, Thickness = 0.25, Color = Color3.fromRGB(88, 66, 46) })
+	-- A hasp on the frame with a new brass padlock through it. The story swings it open.
+	local brass = Color3.fromRGB(196, 160, 70)
+	box(room, "Hasp", Vector3.new(0.25, 0.7, 0.08), CFrame.new(69.3, 4.2, 37.74), Color3.fromRGB(60, 60, 60), M.Metal, NOHIT)
+	local lock = Build.Model("Padlock", room)
+	local body = box(lock, "PadlockBody", Vector3.new(0.4, 0.42, 0.18), CFrame.new(69.3, 3.85, 37.62), brass, M.Metal, NOHIT)
+	box(lock, "Shackle", Vector3.new(0.3, 0.3, 0.06), CFrame.new(69.3, 4.15, 37.62), Color3.fromRGB(170, 170, 170), M.Metal, NOHIT)
+	lock.PrimaryPart = body
+	refs.TackPadlock = lock
+
+	-- The wall of photographs: people standing by their broken-down cars, at dusk.
+	refs.TrophyWall = box(room, "TrophyWall", Vector3.new(8.4, 4.6, 0.2), CFrame.new(65.6, 4.9, 49.38), Color3.fromRGB(150, 112, 74), M.Fabric)
+	local rng = Random.new(1117)
+	for row = 0, 3 do
+		for col = 0, 6 do
+			if rng:NextNumber() < 0.88 then
+				local x = 62.0 + col * 0.84 + rng:NextNumber(-0.12, 0.12)
+				local y = 6.6 - row * 1.0 + rng:NextNumber(-0.1, 0.1)
+				local cf = CFrame.new(x, y, 49.26) * CFrame.Angles(0, 0, rng:NextNumber(-0.22, 0.22))
+				box(room, "Polaroid", Vector3.new(0.62, 0.74, 0.03), cf, Color3.fromRGB(236, 232, 222), M.SmoothPlastic, NOHIT)
+				local sky = Color3.fromHSV(rng:NextNumber(0.02, 0.1), rng:NextNumber(0.25, 0.5), rng:NextNumber(0.3, 0.55))
+				box(room, "PolaroidImage", Vector3.new(0.52, 0.5, 0.02), cf * CFrame.new(0, 0.07, -0.02), sky, M.SmoothPlastic, NOHIT)
+				box(room, "PolaroidCar", Vector3.new(0.3, 0.1, 0.01), cf * CFrame.new(rng:NextNumber(-0.08, 0.08), -0.06, -0.035), Color3.fromHSV(rng:NextNumber(), 0.45, 0.4), M.SmoothPlastic, NOHIT)
+				box(room, "PolaroidFigure", Vector3.new(0.05, 0.16, 0.01), cf * CFrame.new(rng:NextNumber(-0.18, 0.18), 0.0, -0.036), Color3.fromRGB(30, 26, 24), M.SmoothPlastic, NOHIT)
+				box(room, "Pin", Vector3.new(0.08, 0.08, 0.06), cf * CFrame.new(0, 0.32, -0.04), Color3.fromRGB(180, 30, 30), M.SmoothPlastic, NOHIT)
+			end
+		end
+	end
+
+	-- A county road map with little red X's along County Road 9.
+	refs.RoadMap = facingPart(room, "RoadMap", Vector3.new(2.5, 2.1, 0.03), Vector3.new(68.4, 5.0, 49.25), -Vector3.zAxis, Color3.fromRGB(214, 204, 170), M.SmoothPlastic)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.CanvasSize = Vector2.new(250, 210)
+	gui.LightInfluence = 1
+	gui.Parent = refs.RoadMap
+	local function frame(x: number, y: number, w: number, h: number, colour: Color3, rotation: number?)
+		local fr = Instance.new("Frame")
+		fr.Position = UDim2.fromOffset(x, y)
+		fr.Size = UDim2.fromOffset(w, h)
+		fr.BackgroundColor3 = colour
+		fr.BorderSizePixel = 0
+		fr.Rotation = rotation or 0
+		fr.Parent = gui
+	end
+	frame(0, 118, 250, 8, Color3.fromRGB(60, 56, 52), -4) -- County Road 9
+	frame(120, 0, 5, 210, Color3.fromRGB(120, 110, 90), 6) -- a crossroad
+	frame(160, 30, 3, 100, Color3.fromRGB(70, 110, 160), 30) -- the creek
+	local function text(x: number, y: number, size: number, value: string, colour: Color3)
+		local t = Instance.new("TextLabel")
+		t.Position = UDim2.fromOffset(x, y)
+		t.Size = UDim2.fromOffset(size * #value * 0.7 + 10, size + 4)
+		t.BackgroundTransparency = 1
+		t.Text = value
+		t.TextColor3 = colour
+		t.TextSize = size
+		t.Font = Enum.Font.Antique
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.Parent = gui
+	end
+	text(8, 8, 18, "HOLLIS CO.", Color3.fromRGB(60, 50, 40))
+	text(10, 134, 14, "CO. RD 9", Color3.fromRGB(60, 50, 40))
+	for i, x in { 28, 70, 104, 150, 196, 226 } do
+		text(x, 104 - (x / 250) * 17, 24, "X", Color3.fromRGB(190, 20, 20))
+		if i == 4 then
+			text(x - 6, 74 - (x / 250) * 17, 12, "WREN", Color3.fromRGB(190, 20, 20))
+		end
+	end
+
+	-- Car keys on a pegboard, dozens of them, each with somebody's keychain.
+	refs.KeyBoard = facingPart(room, "KeyBoard", Vector3.new(5, 3.2, 0.12), Vector3.new(60.64, 4.7, 43.6), Vector3.xAxis, Color3.fromRGB(140, 116, 86), M.WoodPlanks)
+	local chains = { Color3.fromRGB(190, 40, 40), Color3.fromRGB(40, 90, 170), Color3.fromRGB(220, 190, 40), Color3.fromRGB(40, 140, 70), Color3.fromRGB(230, 120, 160), Color3.fromRGB(240, 240, 240) }
+	for row = 0, 2 do
+		for col = 0, 6 do
+			if rng:NextNumber() < 0.8 then
+				local z = 41.5 + col * 0.68
+				local y = 5.8 - row * 1.0
+				box(room, "Hook", Vector3.new(0.12, 0.06, 0.06), CFrame.new(60.76, y + 0.2, z), Color3.fromRGB(80, 80, 80), M.Metal, NOHIT)
+				box(room, "Key", Vector3.new(0.04, 0.42, 0.14), CFrame.new(60.76, y - 0.05, z) * CFrame.Angles(rng:NextNumber(-0.15, 0.15), 0, 0), Color3.fromRGB(176, 176, 170), M.Metal, NOHIT)
+				box(room, "Keychain", Vector3.new(0.05, 0.22, 0.22), CFrame.new(60.78, y - 0.35, z + 0.04), chains[rng:NextInteger(1, #chains)], M.SmoothPlastic, NOHIT)
+			end
+		end
+	end
+
+	-- License plates nailed up in rows. None of them from round here.
+	refs.Plates = facingPart(room, "PlateBoard", Vector3.new(7.4, 3.4, 0.08), Vector3.new(71.76, 5.4, 44.4), -Vector3.xAxis, PLANK, M.WoodPlanks)
+	for i, plate in PLATES do
+		local col = (i - 1) % 4
+		local row = (i - 1) // 4
+		local pos = Vector3.new(71.68, 6.5 - row * 1.05, 41.6 + col * 1.85)
+		local part = facingPart(room, "LicensePlate", Vector3.new(1.55, 0.78, 0.04), pos, -Vector3.xAxis, Color3.fromRGB(232, 228, 214), M.Metal, NOHIT)
+		Build.Label(part, Enum.NormalId.Front, plate[1] .. "\n" .. plate[2], Color3.fromRGB(30, 50, 110), Enum.Font.GothamBold)
+	end
+
+	-- The table under the photographs.
+	box(room, "TackTable", Vector3.new(7.4, 0.25, 2.2), CFrame.new(65.6, 3.1, 48.2), WOOD, M.WoodPlanks)
+	for _, o in { Vector2.new(-3.4, -0.9), Vector2.new(3.4, -0.9), Vector2.new(-3.4, 0.9), Vector2.new(3.4, 0.9) } do
+		box(room, "TableLeg", Vector3.new(0.25, 2.9, 0.25), CFrame.new(65.6 + o.X, 1.65, 48.2 + o.Y), WOOD, M.Wood, SOFT)
+	end
+	-- A crate of wallets and IDs.
+	refs.Wallets = box(room, "WalletCrate", Vector3.new(1.6, 0.7, 1.2), CFrame.new(62.9, 3.58, 48.2), Color3.fromRGB(150, 120, 80), M.WoodPlanks)
+	for i = 0, 5 do
+		local colour = if i % 3 == 0 then Color3.fromRGB(40, 30, 26) elseif i % 3 == 1 then Color3.fromRGB(110, 70, 40) else Color3.fromRGB(150, 40, 60)
+		box(room, "Wallet", Vector3.new(0.5, 0.12, 0.38), CFrame.new(62.5 + (i % 3) * 0.4, 3.97 + (i // 3) * 0.12, 48.0 + (i // 3) * 0.35) * CFrame.Angles(0, rng:NextNumber(-0.4, 0.4), 0), colour, M.Fabric, NOHIT)
+	end
+	-- June's handbag.
+	refs.Purse = box(room, "Purse", Vector3.new(0.95, 0.7, 0.36), CFrame.new(64.7, 3.58, 48.5) * CFrame.Angles(0, 0.2, 0), Color3.fromRGB(120, 44, 40), M.Fabric)
+	Build.Rod(Vector3.new(64.35, 3.9, 48.45), Vector3.new(65.05, 3.9, 48.6), 0.06, look(room, "PurseStrap", Color3.fromRGB(90, 34, 30), M.Fabric, NOHIT))
+	box(room, "PurseClasp", Vector3.new(0.18, 0.1, 0.05), CFrame.new(64.7, 3.8, 48.3) * CFrame.Angles(0, 0.2, 0), Color3.fromRGB(196, 160, 70), M.Metal, NOHIT)
+	-- A box of roofing nails, with a few spilled.
+	refs.NailBox = box(room, "NailBox", Vector3.new(0.8, 0.5, 0.55), CFrame.new(66.4, 3.48, 47.9), Color3.fromRGB(170, 140, 90), M.Cardboard)
+	local nailLabel = facingPart(room, "NailLabel", Vector3.new(0.75, 0.3, 0.02), Vector3.new(66.4, 3.5, 47.615), -Vector3.zAxis, Color3.fromRGB(230, 220, 190), M.SmoothPlastic, NOHIT)
+	Build.Label(nailLabel, Enum.NormalId.Front, "ROOFING NAILS", Color3.fromRGB(150, 30, 20))
+	for _ = 1, 9 do
+		box(room, "Nail", Vector3.new(0.04, 0.04, 0.3), CFrame.new(66.4 + rng:NextNumber(-0.9, 0.9), 3.25, 47.7 + rng:NextNumber(-0.5, 0.2)) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0), Color3.fromRGB(150, 150, 150), M.Metal, NOHIT)
+	end
+	-- His instant camera.
+	refs.Camera = box(room, "InstantCamera", Vector3.new(0.9, 0.62, 0.72), CFrame.new(68.1, 3.54, 48.3) * CFrame.Angles(0, -0.3, 0), Color3.fromRGB(30, 30, 32), M.SmoothPlastic)
+	box(room, "CameraLens", Vector3.new(0.34, 0.34, 0.08), CFrame.new(68.1, 3.56, 48.3) * CFrame.Angles(0, -0.3, 0) * CFrame.new(0, 0, -0.38), Color3.fromRGB(70, 70, 76), M.Glass, NOHIT)
+	box(room, "CameraStripe", Vector3.new(0.92, 0.08, 0.74), CFrame.new(68.1, 3.7, 48.3) * CFrame.Angles(0, -0.3, 0), Color3.fromRGB(200, 60, 40), M.SmoothPlastic, NOHIT)
+	-- Walt's feed cap.
+	local capCF = CFrame.new(69.5, 3.23, 48.1) * CFrame.Angles(0, 0.5, 0)
+	refs.WaltCap = box(room, "WaltCap", Vector3.new(0.75, 0.4, 0.75), capCF * CFrame.new(0, 0.2, 0), Color3.fromRGB(40, 70, 50), M.Fabric)
+	box(room, "CapBrim", Vector3.new(0.7, 0.06, 0.45), capCF * CFrame.new(0, 0.04, -0.55), Color3.fromRGB(40, 70, 50), M.Fabric, NOHIT)
+	local capFront = facingPart(room, "CapPatch", Vector3.new(0.5, 0.25, 0.02), (capCF * CFrame.new(0, 0.26, -0.38)).Position, capCF.LookVector, Color3.fromRGB(230, 226, 210), M.Fabric, NOHIT)
+	Build.Label(capFront, Enum.NormalId.Front, "WREN FARM", Color3.fromRGB(40, 70, 50))
+
+	-- Proper tack, from before: a saddle on its rack, and the gas can for the generator.
+	local leather = Color3.fromRGB(110, 70, 42)
+	box(room, "SaddleRack", Vector3.new(1.0, 0.3, 2.2), CFrame.new(62.2, 3.0, 40.4), WOOD, M.Wood)
+	for _, dz in { -0.9, 0.9 } do
+		box(room, "SaddleRackLeg", Vector3.new(0.25, 2.9, 0.25), CFrame.new(62.2, 1.6, 40.4 + dz), WOOD, M.Wood, SOFT)
+	end
+	box(room, "Saddle", Vector3.new(1.5, 0.5, 2.2), CFrame.new(62.2, 3.4, 40.4), leather, M.Fabric, SOFT)
+	box(room, "SaddleHorn", Vector3.new(0.3, 0.45, 0.3), CFrame.new(62.2, 3.85, 39.55), leather, M.Fabric, NOHIT)
+	for _, side in { -1, 1 } do
+		box(room, "Fender", Vector3.new(0.12, 1.4, 0.8), CFrame.new(62.2 + side * 0.8, 2.6, 40.5), leather, M.Fabric, NOHIT)
+	end
+	refs.GasCan = box(room, "GasCan", Vector3.new(0.7, 1.2, 1.1), CFrame.new(70.4, 0.8, 40.4), Color3.fromRGB(170, 30, 25))
+	box(room, "GasSpout", Vector3.new(0.15, 0.5, 0.15), CFrame.new(70.4, 1.55, 40.0) * CFrame.Angles(math.rad(-30), 0, 0), Color3.fromRGB(40, 40, 40), M.Plastic, NOHIT)
+	-- A dead bulb, and straw trodden into the floor.
+	box(room, "TackBulb", Vector3.new(0.5, 0.6, 0.5), CFrame.new(66, 8.4, 44), Color3.fromRGB(90, 86, 76), M.Glass, NOHIT)
+	box(room, "TackStraw", Vector3.new(11, 0.05, 11), CFrame.new(66, 0.23, 44), STRAW:Lerp(Color3.fromRGB(90, 70, 50), 0.5), M.Grass, NOHIT)
+
+	refs.TackZone = { Min = Vector3.new(60.5, -1, 38.2), Max = Vector3.new(71.8, 9, 49.5) }
+end
+
+-- Feed room ------------------------------------------------------------------------------------
+
+local function feedRoom(barn: Instance)
+	local room = Build.Folder("FeedRoom", barn)
+	partition(room, "FeedWall", 84, 38, 84, 50, 8.8)
+	partition(room, "FeedWall", 84, 38, 100, 38, 8.8, 7)
+	Doors.Create({ Id = "Feed", Parent = room, Hinge = Vector3.new(89, 0.2, 38), Direction = Vector3.xAxis, Width = 4, Height = 7.4, OpenAngle = -80, StartOpen = true, Thickness = 0.25, Color = Color3.fromRGB(110, 84, 58) })
+
+	for _, bin in { { X = 87.6, Label = "OATS" }, { X = 92, Label = "CORN" }, { X = 96.4, Label = "SWEET FEED" } } do
+		box(room, "GrainBin", Vector3.new(4, 3.2, 3), CFrame.new(bin.X, 1.8, 47.8), WOOD, M.WoodPlanks)
+		box(room, "BinLid", Vector3.new(4.2, 0.22, 3.3), CFrame.new(bin.X, 3.5, 47.75) * CFrame.Angles(math.rad(-6), 0, 0), Color3.fromRGB(96, 70, 48), M.WoodPlanks)
+		local label = facingPart(room, "BinLabel", Vector3.new(3, 0.8, 0.04), Vector3.new(bin.X, 2.4, 46.28), -Vector3.zAxis, WOOD, M.Wood, NOHIT)
+		Build.Label(label, Enum.NormalId.Front, bin.Label, Color3.fromRGB(230, 222, 200), Enum.Font.Antique)
+	end
+	for i, p in { Vector3.new(98.2, 0.7, 41.0), Vector3.new(98.3, 0.7, 42.6), Vector3.new(98.2, 1.7, 41.8), Vector3.new(86.2, 0.7, 41.4) } do
+		box(room, "FeedSack", Vector3.new(1.3, 1, 1.8), CFrame.new(p) * CFrame.Angles(0, i * 0.3, 0), Color3.fromRGB(196, 182, 150), M.Fabric)
+	end
+	Build.Cylinder({ Name = "Bucket", Size = Vector3.new(1.1, 1.1, 1.1), Base = Vector3.new(94.6, 0.2, 44.6), Color = Color3.fromRGB(130, 134, 134), Material = M.CorrodedMetal, Parent = room })
+	box(room, "Scoop", Vector3.new(0.5, 0.3, 0.9), CFrame.new(94.6, 1.4, 44.6) * CFrame.Angles(math.rad(-25), 0.4, 0), Color3.fromRGB(150, 154, 156), M.Metal, NOHIT)
+	box(room, "MouseTrap", Vector3.new(0.35, 0.08, 0.7), CFrame.new(90.2, 0.24, 46.1), Color3.fromRGB(170, 140, 100), M.Wood, NOHIT)
+	local calendar = facingPart(room, "FeedCalendar", Vector3.new(1.4, 2, 0.03), Vector3.new(84.24, 5.2, 44), Vector3.xAxis, Color3.fromRGB(230, 226, 214), M.SmoothPlastic, NOHIT)
+	Build.Label(calendar, Enum.NormalId.Front, "HOLLIS\nFEED & SEED\n\nMAY\n1994", Color3.fromRGB(90, 40, 30), Enum.Font.Antique)
+end
+
+-- Hay between the rooms and in the tool corner.
+local function hay(barn: Instance)
+	local colour = Color3.fromRGB(186, 160, 90)
+	for _, p in { Vector3.new(75, 1.2, 47.6), Vector3.new(75, 3.6, 47.6), Vector3.new(79.6, 1.2, 47.6), Vector3.new(64, 1.2, 14), Vector3.new(64, 3.6, 14.3) } do
+		box(barn, "HayBale", Vector3.new(4, 2.4, 2.6), CFrame.new(p), colour, M.Grass)
+	end
+	local rng = Random.new(41)
+	for _ = 1, 14 do
+		box(barn, "LooseStraw", Vector3.new(rng:NextNumber(1, 2.4), 0.04, rng:NextNumber(0.6, 1.6)), CFrame.new(rng:NextNumber(62, 98), 0.22, rng:NextNumber(22, 37)) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0), STRAW, M.Grass, NOHIT)
+	end
+end
+
+function BarnRooms.Build(barn: Instance, refs: { [string]: any })
+	stalls(barn)
+	tackRoom(barn, refs)
+	feedRoom(barn)
+	hay(barn)
+end
+
+return BarnRooms
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="19">
           <Properties>
             <string name="Name">Build</string>
             <string name="Source"><![CDATA[--!strict
@@ -1741,6 +2081,28 @@ function Build.SpotLight(parent: Instance, face: Enum.NormalId, range: number, a
 	light.Shadows = true
 	light.Parent = parent
 	return light
+end
+
+-- Text painted on one face of a part (signs, labels, plates). Returns the label so callers
+-- can restyle it.
+function Build.Label(part: BasePart, face: Enum.NormalId, text: string, colour: Color3, font: Enum.Font?, background: Color3?): TextLabel
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 60
+	gui.LightInfluence = 1
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(0.94, 0.86)
+	label.Position = UDim2.fromScale(0.03, 0.07)
+	label.BackgroundTransparency = if background then 0 else 1
+	label.BackgroundColor3 = background or Color3.new()
+	label.Text = text
+	label.TextColor3 = colour
+	label.TextScaled = true
+	label.Font = font or Enum.Font.GothamBold
+	label.Parent = gui
+	gui.Parent = part
+	return label
 end
 
 export type Opening = {
@@ -1899,7 +2261,324 @@ return Build
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="19">
+        <Item class="ModuleScript" referent="20">
+          <Properties>
+            <string name="Name">Farmyard</string>
+            <string name="Source"><![CDATA[--!strict
+-- The working farm around the house: the pig sty east of the barn, the sheep paddock behind
+-- the house, the cattle shed and stock tank in the pasture, and the animals in all of them
+-- (see Map/Livestock for the animals themselves). Built once into workspace.Scenery.
+--
+--   Sheep paddock  x -68..-48, z   2..28   shed on the west side, open east
+--   Pig sty        x 104..122, z -24..2    pig house in the south-east corner, open west
+--   Pasture        x -104..-38, z -148..-72 (fenced in Props) with a lean-to shed in the
+--                  north-west corner, a stock tank and a hay ring
+
+local Build = require(script.Parent.Build)
+local Props = require(script.Parent.Props)
+local Livestock = require(script.Parent.Livestock)
+
+local Farmyard = {}
+
+local M = Enum.Material
+local WEATHERED = Color3.fromRGB(110, 98, 84)
+local BOARD = Color3.fromRGB(122, 104, 84)
+local TIN = Color3.fromRGB(118, 110, 100)
+local RUST = Color3.fromRGB(120, 78, 52)
+local GALV = Color3.fromRGB(140, 144, 142)
+local HAY = Color3.fromRGB(190, 164, 96)
+local NOHIT = { CanQuery = false, CanCollide = false, CastShadow = false }
+
+type P = { [string]: any }
+
+local function look(parent: Instance, name: string, colour: Color3, material: Enum.Material, extra: P?): P
+	local t: P = { Name = name, Color = colour, Material = material, Parent = parent }
+	if extra then
+		for k, v in extra do
+			t[k] = v
+		end
+	end
+	return t
+end
+
+local function box(parent: Instance, name: string, size: Vector3, cf: CFrame, colour: Color3, material: Enum.Material?, extra: P?): Part
+	local t = look(parent, name, colour, material or M.SmoothPlastic, extra)
+	t.Size = size
+	t.CFrame = cf
+	return Build.Part(t :: any)
+end
+
+-- A plank fence (three boards on square posts) through a list of corner points.
+local function boardFence(parent: Instance, points: { Vector2 }, height: number)
+	local post = look(parent, "FencePost", WEATHERED, M.Wood)
+	local board = look(parent, "FenceBoard", BOARD, M.WoodPlanks)
+	local rng = Random.new(#points * 31)
+	for i = 1, #points - 1 do
+		local a, b = points[i], points[i + 1]
+		local len = (b - a).Magnitude
+		local count = math.max(1, math.ceil(len / 6))
+		for k = 0, count do
+			local p = a:Lerp(b, k / count)
+			Build.Strut(Vector3.new(p.X, -0.5, p.Y), Vector3.new(p.X, height + 0.3, p.Y), 0.45, 0.45, post)
+		end
+		for _, y in { height * 0.22, height * 0.55, height * 0.88 } do
+			local tilt = rng:NextNumber(-0.08, 0.08)
+			Build.Strut(Vector3.new(a.X, y, a.Y), Vector3.new(b.X, y + tilt, b.Y), 0.15, 0.55, board)
+		end
+	end
+end
+
+-- A swinging farm gate, shut, across a gap from `a` to `b`.
+local function gate(parent: Instance, a: Vector2, b: Vector2, height: number)
+	local wood = look(parent, "Gate", Color3.fromRGB(132, 116, 96), M.Wood)
+	local A, B = Vector3.new(a.X, 0, a.Y), Vector3.new(b.X, 0, b.Y)
+	for _, y in { 0.6, 1.4, 2.2, height } do
+		Build.Strut(A + Vector3.new(0, y, 0), B + Vector3.new(0, y, 0), 0.12, 0.4, wood)
+	end
+	-- The diagonal brace and the uprights at each end.
+	Build.Strut(A + Vector3.new(0, 0.6, 0), B + Vector3.new(0, height, 0), 0.12, 0.35, wood)
+	for _, p in { A, B } do
+		Build.Strut(p + Vector3.new(0, 0.3, 0), p + Vector3.new(0, height + 0.2, 0), 0.2, 0.3, wood)
+	end
+	box(parent, "GateChain", Vector3.new(0.12, 0.5, 0.12), CFrame.new(B + Vector3.new(0, height - 0.3, 0)), Color3.fromRGB(70, 66, 60), M.Metal, NOHIT)
+end
+
+-- A corrugated tin roof panel between two eave heights, sloping along -Z to +Z or the reverse.
+local function tinRoof(parent: Instance, x1: number, x2: number, zHigh: number, zLow: number, yHigh: number, yLow: number)
+	local a = Vector3.new((x1 + x2) / 2, yHigh, zHigh)
+	local b = Vector3.new((x1 + x2) / 2, yLow, zLow)
+	local roof = Build.Strut(a, b, x2 - x1 + 1, 0.25, look(parent, "TinRoof", TIN, M.CorrodedMetal))
+	roof.Size += Vector3.new(0, 0, 1)
+	-- Ridges, so it reads as corrugated, and a rusty patch.
+	local rng = Random.new(math.floor(x1 * 7 + zHigh))
+	for x = x1 + 0.5, x2 - 0.25, 1.1 do
+		Build.Strut(Vector3.new(x, yHigh + 0.16, zHigh), Vector3.new(x, yLow + 0.16, zLow), 0.12, 0.08, look(parent, "Ridge", TIN, M.CorrodedMetal, NOHIT))
+	end
+	local t = rng:NextNumber(0.3, 0.7)
+	local patch = a:Lerp(b, t) + Vector3.new(rng:NextNumber(-1, 1), 0.15, 0)
+	box(parent, "Rust", Vector3.new(2.4, 0.05, 1.8), CFrame.lookAt(patch, patch + (b - a)), RUST, M.CorrodedMetal, NOHIT)
+end
+
+-- A three-sided shed with an open front. `open` is the side left open: "East", "West" or "South".
+local function shed(parent: Instance, name: string, min: Vector2, max: Vector2, open: string, eave: number, ridge: number): Folder
+	local f = Build.Folder(name, parent)
+	local wall = { Base = -0.2, Thickness = 0.35, Color = Color3.fromRGB(116, 96, 74), Material = M.WoodPlanks, Parent = f, Name = "ShedWall" }
+	local function side(x1: number, z1: number, x2: number, z2: number, top: number)
+		local w = table.clone(wall) :: any
+		w.Height = top + 0.2
+		Build.Wall(x1, z1, x2, z2, w)
+	end
+	-- The triangle between a side wall's top and the sloping roof. A wedge's tall edge is on
+	-- its +Z side, so `yaw` turns that toward the shed's back wall.
+	local function gable(centre: Vector2, length: number, yaw: number)
+		Build.Wedge({
+			Name = "ShedGable",
+			Size = Vector3.new(0.35, ridge - eave, length),
+			CFrame = CFrame.new(centre.X, eave + (ridge - eave) / 2, centre.Y) * CFrame.Angles(0, yaw, 0),
+			Color = wall.Color,
+			Material = M.WoodPlanks,
+			Parent = f,
+		})
+	end
+	-- The roof slopes down toward the open side.
+	if open == "South" then
+		side(min.X, max.Y, max.X, max.Y, ridge)
+		side(min.X, min.Y, min.X, max.Y, eave)
+		side(max.X, min.Y, max.X, max.Y, eave)
+		for _, x in { min.X, max.X } do
+			gable(Vector2.new(x, (min.Y + max.Y) / 2), max.Y - min.Y, 0)
+		end
+		tinRoof(f, min.X, max.X, max.Y + 0.4, min.Y - 0.8, ridge + 0.2, eave)
+		for _, x in { min.X + 0.3, max.X - 0.3 } do
+			Build.Strut(Vector3.new(x, -0.3, min.Y), Vector3.new(x, eave, min.Y), 0.5, 0.5, look(f, "ShedPost", WEATHERED, M.Wood))
+		end
+	else
+		local back = if open == "East" then min.X else max.X
+		local front = if open == "East" then max.X else min.X
+		side(back, min.Y, back, max.Y, ridge)
+		side(min.X, min.Y, max.X, min.Y, eave)
+		side(min.X, max.Y, max.X, max.Y, eave)
+		for _, z in { min.Y, max.Y } do
+			gable(Vector2.new((min.X + max.X) / 2, z), max.X - min.X, if open == "East" then -math.pi / 2 else math.pi / 2)
+		end
+		local roof = Build.Strut(Vector3.new(back, ridge + 0.2, (min.Y + max.Y) / 2), Vector3.new(front + (front - back) * 0.12, eave, (min.Y + max.Y) / 2), max.Y - min.Y + 1, 0.25, look(f, "TinRoof", TIN, M.CorrodedMetal))
+		roof.Size += Vector3.new(0, 0, 1)
+		for _, z in { min.Y + 0.3, max.Y - 0.3 } do
+			Build.Strut(Vector3.new(front, -0.3, z), Vector3.new(front, eave, z), 0.5, 0.5, look(f, "ShedPost", WEATHERED, M.Wood))
+		end
+	end
+	-- Straw on the floor inside.
+	box(f, "ShedStraw", Vector3.new(max.X - min.X - 0.8, 0.12, max.Y - min.Y - 0.8), CFrame.new((min.X + max.X) / 2, 0.06, (min.Y + max.Y) / 2), HAY, M.Grass, NOHIT)
+	return f
+end
+
+-- A long wooden trough on legs.
+local function trough(parent: Instance, cf: CFrame, length: number, fill: Color3?)
+	local wood = look(parent, "Trough", Color3.fromRGB(96, 76, 58), M.Wood)
+	local t = table.clone(wood) :: any
+	t.Size = Vector3.new(length, 0.2, 1.4)
+	t.CFrame = cf * CFrame.new(0, 0.5, 0)
+	Build.Part(t)
+	for _, side in { -1, 1 } do
+		box(parent, "TroughSide", Vector3.new(length, 0.8, 0.15), cf * CFrame.new(0, 0.9, side * 0.65), Color3.fromRGB(96, 76, 58), M.Wood)
+		box(parent, "TroughEnd", Vector3.new(0.15, 0.8, 1.4), cf * CFrame.new(side * length / 2, 0.9, 0), Color3.fromRGB(90, 70, 54), M.Wood)
+	end
+	if fill then
+		box(parent, "TroughFill", Vector3.new(length - 0.3, 0.12, 1.1), cf * CFrame.new(0, 0.75, 0), fill, M.Sand, NOHIT)
+	end
+end
+
+-- Sheep paddock -------------------------------------------------------------------------------
+
+local function sheepPaddock(parent: Instance)
+	local f = Build.Folder("SheepPaddock", parent)
+	-- Fence round the paddock, with a gate on the east side facing the house.
+	Props.RailFence(f, { Vector2.new(-48, 2), Vector2.new(-48, 28), Vector2.new(-68, 28), Vector2.new(-68, 2), Vector2.new(-48, 2) }, { { 10, 16 } })
+	gate(f, Vector2.new(-48, 10.2), Vector2.new(-48, 15.8), 3.2)
+	shed(f, "SheepShed", Vector2.new(-67.6, 8), Vector2.new(-60, 20), "East", 5.4, 7)
+	-- Hay rack along the shed's back wall and a water trough by the gate.
+	local rack = look(f, "HayRack", Color3.fromRGB(100, 80, 60), M.Wood)
+	for z = 9.5, 18.5, 1.5 do
+		Build.Strut(Vector3.new(-66.6, 1.2, z), Vector3.new(-65.6, 3.4, z), 0.15, 0.15, rack)
+	end
+	box(f, "RackHay", Vector3.new(0.9, 1.4, 9.4), CFrame.new(-66.7, 2.4, 14) * CFrame.Angles(0, 0, math.rad(-24)), HAY, M.Grass, { CanQuery = false })
+	trough(f, CFrame.new(-50.5, 0, 22) * CFrame.Angles(0, math.rad(90), 0), 4, Color3.fromRGB(60, 70, 68))
+	-- A salt lick on a post.
+	Build.Strut(Vector3.new(-56, -0.3, 6), Vector3.new(-56, 1.5, 6), 0.4, 0.4, look(f, "LickPost", WEATHERED, M.Wood))
+	box(f, "SaltLick", Vector3.new(0.8, 0.6, 0.8), CFrame.new(-56, 1.8, 6), Color3.fromRGB(176, 110, 96), M.Slate)
+
+	Livestock.Herd(parent, "Sheep", {
+		PenMin = Vector2.new(-66, 4),
+		PenMax = Vector2.new(-50, 26),
+		Spots = { Vector2.new(-62, 22), Vector2.new(-56, 12), Vector2.new(-58, 18), Vector2.new(-63, 14) },
+		-- The salt lick, the trough and the shed's side walls.
+		Avoid = { Vector3.new(-56, 6, 1.6), Vector3.new(-50.5, 22, 2.6), Vector3.new(-66, 8, 2.2), Vector3.new(-62, 8, 2.2), Vector3.new(-66, 20, 2.2), Vector3.new(-62, 20, 2.2) },
+		Shelter = Vector2.new(-63.5, 14),
+		ShelterDoor = Vector2.new(-56, 14),
+		Coats = { "White", "White", "Grey", "White" },
+	})
+end
+
+-- Pig sty --------------------------------------------------------------------------------------
+
+local function pigSty(parent: Instance)
+	local f = Build.Folder("PigSty", parent)
+	boardFence(f, { Vector2.new(104, -6), Vector2.new(104, 2), Vector2.new(122, 2), Vector2.new(122, -24), Vector2.new(104, -24), Vector2.new(104, -12) }, 3)
+	gate(f, Vector2.new(104, -11.8), Vector2.new(104, -6.2), 2.7)
+	shed(f, "PigHouse", Vector2.new(114, -23.6), Vector2.new(121.6, -12), "West", 4.4, 5.8)
+	trough(f, CFrame.new(112, 0, 0.6), 6, Color3.fromRGB(150, 128, 82))
+	-- The slop bucket and a feed sack left on the fence.
+	Build.Cylinder({ Name = "SlopBucket", Size = Vector3.new(1.2, 1.3, 1.2), Base = Vector3.new(102.6, 0, 1.4), Color = Color3.fromRGB(108, 110, 108), Material = M.CorrodedMetal, Parent = f })
+	box(f, "SlopBucketFill", Vector3.new(0.9, 0.1, 0.9), CFrame.new(102.6, 1.2, 1.4), Color3.fromRGB(90, 76, 52), M.Mud, NOHIT)
+	box(f, "FeedSack", Vector3.new(1.6, 0.7, 1), CFrame.new(103.4, 3.2, -2) * CFrame.Angles(0, 0, math.rad(8)), Color3.fromRGB(178, 160, 120), M.Fabric, { CanQuery = false })
+	-- A hand-painted sign on the gate post.
+	local sign = box(f, "PigSign", Vector3.new(0.1, 0.9, 2.4), CFrame.new(103.7, 3.4, -4.6), Color3.fromRGB(190, 178, 150), M.Wood)
+	Build.Label(sign, Enum.NormalId.Left, "KEEP GATE SHUT", Color3.fromRGB(110, 30, 26), Enum.Font.Antique)
+
+	Livestock.Herd(parent, "Pig", {
+		PenMin = Vector2.new(106, -22),
+		PenMax = Vector2.new(119.5, -0.5),
+		Spots = { Vector2.new(110, -6), Vector2.new(112, -2), Vector2.new(117, -17) },
+		Avoid = { Vector3.new(112, 0.6, 3.6), Vector3.new(116, -12, 2.2), Vector3.new(120, -12, 2.2) },
+		Shelter = Vector2.new(117.5, -18),
+		ShelterDoor = Vector2.new(110, -18),
+		Coats = { "Pink", "Spotted", "Pink" },
+	})
+end
+
+-- Pasture --------------------------------------------------------------------------------------
+
+local function pasture(parent: Instance)
+	local f = Build.Folder("PastureYard", parent)
+	shed(f, "CattleShed", Vector2.new(-103, -84), Vector2.new(-91, -73), "South", 6.8, 8.6)
+	-- Galvanised stock tank by the east fence, with a float valve and a pipe from the house.
+	local tankBase = Vector3.new(-44, 0, -84)
+	Build.Cylinder({ Name = "StockTank", Size = Vector3.new(6, 2.2, 6), Base = tankBase, Color = GALV, Material = M.Metal, Parent = f })
+	Build.Cylinder({ Name = "TankWater", Size = Vector3.new(5.6, 0.1, 5.6), Base = tankBase + Vector3.new(0, 1.95, 0), Color = Color3.fromRGB(46, 58, 54), Material = M.Glass, Parent = f, CanCollide = false, CanQuery = false, Transparency = 0.15 })
+	box(f, "FloatValve", Vector3.new(0.6, 0.3, 0.6), CFrame.new(tankBase + Vector3.new(2.2, 2.2, 0)), Color3.fromRGB(150, 50, 40), M.Plastic, NOHIT)
+	Build.Rod(tankBase + Vector3.new(2.9, 2.4, 0), tankBase + Vector3.new(6, 2.4, 0), 0.2, look(f, "WaterPipe", GALV, M.Metal, NOHIT))
+	-- The hay ring, with what's left of a round bale in it.
+	local ring = Vector3.new(-80, 0, -84)
+	local metal = look(f, "HayRing", Color3.fromRGB(84, 96, 84), M.Metal)
+	for k = 0, 11 do
+		local a = k / 12 * math.pi * 2
+		local p = ring + Vector3.new(math.cos(a) * 3.4, 0, math.sin(a) * 3.4)
+		Build.Strut(p, p + Vector3.new(0, 3, 0), 0.12, 0.12, metal)
+	end
+	for _, y in { 1.0, 3.0 } do
+		for k = 0, 11 do
+			local a1, a2 = k / 12 * math.pi * 2, (k + 1) / 12 * math.pi * 2
+			Build.Strut(ring + Vector3.new(math.cos(a1) * 3.4, y, math.sin(a1) * 3.4), ring + Vector3.new(math.cos(a2) * 3.4, y, math.sin(a2) * 3.4), 0.12, 0.12, metal)
+		end
+	end
+	Build.Cylinder({ Name = "BaleLeft", Size = Vector3.new(5.4, 2.4, 5.4), Base = ring, Color = HAY, Material = M.Grass, Parent = f })
+	box(f, "LooseHay", Vector3.new(8, 0.15, 8), CFrame.new(ring + Vector3.new(0, 0.07, 0)), Color3.fromRGB(170, 148, 90), M.Grass, NOHIT)
+	-- A salt block in the shed.
+	box(f, "SaltLick", Vector3.new(0.9, 0.7, 0.9), CFrame.new(-93, 0.35, -75), Color3.fromRGB(176, 110, 96), M.Slate)
+
+	Livestock.Herd(parent, "Cow", {
+		PenMin = Vector2.new(-100, -144),
+		PenMax = Vector2.new(-43, -78),
+		Spots = { Vector2.new(-70, -90), Vector2.new(-58, -104), Vector2.new(-84, -110), Vector2.new(-66, -96) },
+		-- Round bales (see Props), the hay ring, the stock tank and the shed's east wall.
+		Avoid = {
+			Vector3.new(-66, -96, 3.4),
+			Vector3.new(-74, -104, 3.4),
+			Vector3.new(-61, -118, 3.4),
+			Vector3.new(-86, -90, 3.4),
+			Vector3.new(-92, -126, 3.4),
+			Vector3.new(-71, -136, 3.4),
+			Vector3.new(-52, -130, 3.4),
+			Vector3.new(-80, -116, 3.4),
+			Vector3.new(-80, -84, 4.4),
+			Vector3.new(-44, -84, 4),
+			Vector3.new(-91, -81.5, 2.2),
+			Vector3.new(-91, -77, 2.2),
+		},
+		Shelter = Vector2.new(-97, -79.5),
+		ShelterDoor = Vector2.new(-97, -90),
+		Coats = { "Hereford", "Angus", "Hereford", "Calf" },
+	})
+end
+
+-- Barn stalls and the coop -------------------------------------------------------------------
+
+local function barnAndCoop(parent: Instance)
+	-- Juniper the old mare and Daisy the milk cow, shut in their stalls (Map/BarnRooms).
+	-- Juniper stands with her head out over the stall front; Daisy's too short for that, so
+	-- she stands at an angle with her nose to the boards.
+	Livestock.Stabled(parent, "Horse", "Juniper", Vector3.new(72, 0.2, 16.1), "Bay")
+	Livestock.Stabled(parent, "Cow", "Daisy", Vector3.new(80, 0.2, 14.7), "Holstein", 20)
+	-- Hens scratching in the run, and two more on the coop floor.
+	Livestock.Flock(parent, {
+		PenMin = Vector2.new(43, 44.8),
+		PenMax = Vector2.new(49.4, 49.4),
+		Ground = 0,
+		Home = Vector3.new(44.4, 0, 47),
+		Inside = { Min = Vector2.new(36.5, 44.8), Max = Vector2.new(41.2, 48.2), Ground = 0.5 },
+		Coats = { "Red", "White", "Speckled" },
+	})
+	Livestock.Flock(parent, {
+		PenMin = Vector2.new(36.5, 44.8),
+		PenMax = Vector2.new(41.2, 48.2),
+		Ground = 0.5,
+		Coats = { "Black", "Red" },
+	})
+end
+
+function Farmyard.Build(parent: Instance)
+	local folder = Build.Folder("Farmyard", parent)
+	sheepPaddock(folder)
+	pigSty(folder)
+	pasture(folder)
+	barnAndCoop(folder)
+end
+
+return Farmyard
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="21">
           <Properties>
             <string name="Name">House</string>
             <string name="Source"><![CDATA[--!strict
@@ -2220,7 +2899,7 @@ return House
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="22">
           <Properties>
             <string name="Name">HouseDetail</string>
             <string name="Source"><![CDATA[--!strict
@@ -2770,7 +3449,493 @@ return HouseDetail
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="23">
+          <Properties>
+            <string name="Name">Livestock</string>
+            <string name="Source"><![CDATA[--!strict
+-- The farm animals: cows and a calf in the pasture, pigs in the sty, sheep in the paddock,
+-- Juniper the mare and Daisy the milk cow in their stalls, and hens in the run and the coop.
+--
+-- Each animal is built here once and never moved by the server. Every client animates its own
+-- copy (client/Livestock): grazing, wandering its pen, turning to watch you, bolting from the
+-- stalker. So the rigs are laid out for that:
+--
+--   Model "Cow" (PrimaryPart = Root)        tagged "Livestock"
+--     Root   invisible anchored part on the ground under the body, facing the animal's way
+--     Body, Head, LegFL, LegFR, LegBL, LegBR, Tail (hens: LegL, LegR)
+--            invisible anchored joints; the client turns each about its own CFrame
+--       ...  the visible pieces, unanchored and welded to their joint
+--
+-- Attributes on the model tell the client where it may go:
+--   Species, Coat, Scale, Ground (floor height), PenMin/PenMax (Vector2 box for its feet),
+--   Avoid ("x,z,r;x,z,r" circles to walk round), Shelter/ShelterDoor (where it goes at night),
+--   Stabled (stays put in a stall), Flock + PopDoor/InsideMin/InsideMax/InsideGround (hens that
+--   go into the coop when the story sets workspace.HensIn).
+--
+-- Nothing here collides or blocks a raycast, so the animals never get in the way of the
+-- stalker's eyes or the player's interact ray.
+
+local CollectionService = game:GetService("CollectionService")
+
+local Build = require(script.Parent.Build)
+
+local Livestock = {}
+
+local M = Enum.Material
+
+export type Rig = {
+	Model: Model,
+	Root: Part,
+	CF: CFrame,
+	Scale: number,
+	Joints: { [string]: Part },
+}
+
+export type HerdOptions = {
+	PenMin: Vector2,
+	PenMax: Vector2,
+	Spots: { Vector2 },
+	Avoid: { Vector3 }?, -- (x, z, radius)
+	Shelter: Vector2?,
+	ShelterDoor: Vector2?,
+	Coats: { string },
+}
+
+export type FlockOptions = {
+	PenMin: Vector2,
+	PenMax: Vector2,
+	Ground: number,
+	Home: Vector3?, -- the foot of the ramp up to the pop door
+	Inside: { Min: Vector2, Max: Vector2, Ground: number }?,
+	Coats: { string },
+}
+
+-- How fast each animal walks, in studs per second, before Scale.
+local WALK = { Cow = 2.2, Horse = 2.4, Pig = 2.0, Sheep = 2.4, Hen = 1.5 }
+
+-- Building blocks -------------------------------------------------------------------------------
+
+local function newRig(parent: Instance, name: string, species: string, cf: CFrame, scale: number): Rig
+	local model = Instance.new("Model")
+	model.Name = name
+	local root = Instance.new("Part")
+	root.Name = "Root"
+	root.Size = Vector3.new(1, 0.2, 1) * scale
+	root.CFrame = cf
+	root.Anchored = true
+	root.CanCollide = false
+	root.CanQuery = false
+	root.CanTouch = false
+	root.Transparency = 1
+	root.Parent = model
+	model.PrimaryPart = root
+	model:SetAttribute("Species", species)
+	model:SetAttribute("Scale", scale)
+	model:SetAttribute("Speed", (WALK :: any)[species] * math.max(scale, 0.7))
+	model.Parent = parent
+	return { Model = model, Root = root, CF = cf, Scale = scale, Joints = {} }
+end
+
+-- An invisible pivot at `at` (rig space, before scaling) that the client rotates.
+local function joint(rig: Rig, name: string, at: Vector3): Part
+	local j = Instance.new("Part")
+	j.Name = name
+	j.Size = Vector3.one * 0.2
+	j.CFrame = rig.CF * CFrame.new(at * rig.Scale)
+	j.Anchored = true
+	j.CanCollide = false
+	j.CanQuery = false
+	j.CanTouch = false
+	j.Transparency = 1
+	j.Parent = rig.Model
+	rig.Joints[name] = j
+	return j
+end
+
+local function place(rig: Rig, at: CFrame): CFrame
+	return rig.CF * CFrame.new(at.Position * rig.Scale) * at.Rotation
+end
+
+local function attach(rig: Rig, j: Part, part: BasePart, colour: Color3, material: Enum.Material?)
+	part.Color = colour
+	part.Material = material or M.SmoothPlastic
+	part.Anchored = false
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.CastShadow = part.Size.Magnitude > 0.8 * rig.Scale
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Parent = j
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = j
+	weld.Part1 = part
+	weld.Parent = part
+end
+
+-- A smooth ellipsoid of `size` (rig space) at `at`, welded to joint `j`.
+local function blob(rig: Rig, j: Part, name: string, size: Vector3, at: CFrame, colour: Color3, material: Enum.Material?): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = size * rig.Scale
+	part.CFrame = place(rig, at)
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = part
+	attach(rig, j, part, colour, material)
+	return part
+end
+
+-- A round limb from `a` to `b` (rig space), welded to joint `j`.
+local function limb(rig: Rig, j: Part, name: string, a: Vector3, b: Vector3, diameter: number, colour: Color3, material: Enum.Material?): Part
+	local s = rig.Scale
+	local wa, wb = rig.CF * (a * s), rig.CF * (b * s)
+	local delta = wb - wa
+	local mid = (wa + wb) / 2
+	local cf = if math.abs(delta.Unit.Y) > 0.999
+		then CFrame.new(mid) * rig.CF.Rotation * CFrame.Angles(0, 0, math.rad(90))
+		else CFrame.lookAt(mid, wb) * CFrame.Angles(0, math.rad(90), 0)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = Enum.PartType.Cylinder
+	part.Size = Vector3.new(delta.Magnitude, diameter * s, diameter * s)
+	part.CFrame = cf
+	attach(rig, j, part, colour, material)
+	return part
+end
+
+local function eyes(rig: Rig, head: Part, x: number, y: number, z: number, d: number)
+	for _, side in { -1, 1 } do
+		blob(rig, head, "Eye", Vector3.one * d, CFrame.new(side * x, y, z), Color3.fromRGB(14, 12, 12), M.Glass)
+	end
+end
+
+-- Pitch (nose up for positive degrees) and roll helpers for rig-space CFrames.
+local function at(x: number, y: number, z: number, pitch: number?, roll: number?): CFrame
+	return CFrame.new(x, y, z) * CFrame.Angles(math.rad(pitch or 0), 0, math.rad(roll or 0))
+end
+
+local function finish(rig: Rig): Model
+	CollectionService:AddTag(rig.Model, "Livestock")
+	return rig.Model
+end
+
+-- Cows ------------------------------------------------------------------------------------------
+
+type CowCoat = { Body: Color3, Face: Color3, Muzzle: Color3, Legs: Color3, Patches: Color3?, Belly: Color3?, Horns: boolean, Udder: boolean, Scale: number? }
+
+local COW: { [string]: CowCoat } = {
+	Hereford = { Body = Color3.fromRGB(122, 58, 34), Face = Color3.fromRGB(232, 226, 214), Muzzle = Color3.fromRGB(206, 160, 150), Legs = Color3.fromRGB(122, 58, 34), Belly = Color3.fromRGB(226, 220, 206), Horns = true, Udder = true },
+	Angus = { Body = Color3.fromRGB(30, 28, 28), Face = Color3.fromRGB(30, 28, 28), Muzzle = Color3.fromRGB(52, 48, 48), Legs = Color3.fromRGB(30, 28, 28), Horns = false, Udder = true },
+	Holstein = { Body = Color3.fromRGB(232, 230, 224), Face = Color3.fromRGB(28, 26, 26), Muzzle = Color3.fromRGB(214, 170, 164), Legs = Color3.fromRGB(226, 224, 218), Patches = Color3.fromRGB(26, 24, 24), Horns = false, Udder = true, Scale = 0.9 },
+	Calf = { Body = Color3.fromRGB(150, 98, 58), Face = Color3.fromRGB(230, 224, 210), Muzzle = Color3.fromRGB(206, 160, 150), Legs = Color3.fromRGB(150, 98, 58), Horns = false, Udder = false, Scale = 0.62 },
+}
+
+local function cow(parent: Instance, name: string, cf: CFrame, coatName: string): Model
+	local coat = COW[coatName] or COW.Hereford
+	local scale = coat.Scale or 1
+	local rig = newRig(parent, name, "Cow", cf, scale)
+	rig.Model:SetAttribute("Coat", coatName)
+
+	local body = joint(rig, "Body", Vector3.new(0, 3.0, 0))
+	blob(rig, body, "Barrel", Vector3.new(2.7, 2.6, 6.4), at(0, 3.05, 0), coat.Body, M.Fabric)
+	blob(rig, body, "Withers", Vector3.new(2.3, 1.2, 2.4), at(0, 3.85, -1.9), coat.Body, M.Fabric)
+	blob(rig, body, "Rump", Vector3.new(2.6, 2.3, 2.6), at(0, 3.3, 2.2), coat.Body, M.Fabric)
+	for _, side in { -1, 1 } do
+		blob(rig, body, "HipBone", Vector3.new(0.7, 0.6, 0.9), at(side * 0.95, 4.05, 2.3), coat.Body, M.Fabric)
+	end
+	if coat.Belly then
+		blob(rig, body, "Belly", Vector3.new(2.5, 1.6, 4.2), at(0, 2.35, -0.3), coat.Belly, M.Fabric)
+		blob(rig, body, "Brisket", Vector3.new(1.6, 1.6, 1.4), at(0, 2.6, -3.0), coat.Belly, M.Fabric)
+	end
+	if coat.Patches then
+		-- Black patches: blobs a touch wider than the barrel, so only their edges show through.
+		for _, p in { { 0.1, 3.4, -1.4, 1.9, 2.0 }, { -0.1, 3.2, 1.6, 1.6, 2.3 }, { 0.2, 2.6, 0.2, 1.4, 1.5 }, { 0, 3.7, 2.6, 1.2, 1.4 } } do
+			blob(rig, body, "Patch", Vector3.new(2.76, p[4], p[5]), at(p[1], p[2], p[3]), coat.Patches, M.Fabric)
+		end
+	end
+	if coat.Udder then
+		blob(rig, body, "Udder", Vector3.new(1.2, 0.85, 1.3), at(0, 1.85, 1.6), Color3.fromRGB(214, 160, 156), M.SmoothPlastic)
+	end
+
+	local head = joint(rig, "Head", Vector3.new(0, 3.6, -3.0))
+	blob(rig, head, "Neck", Vector3.new(1.7, 1.9, 2.2), at(0, 3.55, -3.5, -10), coat.Body, M.Fabric)
+	blob(rig, head, "Skull", Vector3.new(1.35, 1.45, 2.2), at(0, 3.45, -4.6, -28), coat.Face, M.Fabric)
+	blob(rig, head, "Muzzle", Vector3.new(1.15, 0.95, 0.9), at(0, 2.95, -5.45, -28), coat.Muzzle, M.SmoothPlastic)
+	if coatName == "Holstein" then
+		blob(rig, head, "Blaze", Vector3.new(0.45, 1.3, 1.9), at(0, 3.6, -4.75, -28), Color3.fromRGB(232, 230, 224), M.Fabric)
+	end
+	for _, side in { -1, 1 } do
+		blob(rig, head, "Ear", Vector3.new(0.95, 0.28, 0.5), at(side * 0.9, 3.95, -4.15, 0, side * -12), coat.Body, M.Fabric)
+		if coat.Horns then
+			blob(rig, head, "Horn", Vector3.new(0.7, 0.2, 0.22), at(side * 0.62, 4.2, -4.25, 0, side * 20), Color3.fromRGB(222, 210, 180))
+		end
+	end
+	eyes(rig, head, 0.6, 3.7, -4.85, 0.22)
+
+	for _, leg in { { "LegFL", -0.8, -2.2 }, { "LegFR", 0.8, -2.2 }, { "LegBL", -0.8, 2.3 }, { "LegBR", 0.8, 2.3 } } do
+		local x, z = leg[2] :: number, leg[3] :: number
+		local j = joint(rig, leg[1] :: string, Vector3.new(x, 2.7, z))
+		blob(rig, j, "Thigh", Vector3.new(0.85, 1.6, 1.2), at(x, 2.35, z), coat.Body, M.Fabric)
+		limb(rig, j, "Shin", Vector3.new(x, 2.1, z), Vector3.new(x, 0.35, z), 0.55, coat.Legs, M.Fabric)
+		limb(rig, j, "Hoof", Vector3.new(x, 0.4, z), Vector3.new(x, 0, z), 0.62, Color3.fromRGB(40, 34, 30))
+	end
+
+	local tail = joint(rig, "Tail", Vector3.new(0, 3.9, 3.2))
+	limb(rig, tail, "TailRope", Vector3.new(0, 3.9, 3.25), Vector3.new(0, 1.6, 3.45), 0.18, coat.Body, M.Fabric)
+	blob(rig, tail, "TailTuft", Vector3.new(0.38, 0.75, 0.38), at(0, 1.4, 3.46), if coat.Belly then coat.Belly else coat.Body, M.Fabric)
+	return finish(rig)
+end
+
+-- Horse -----------------------------------------------------------------------------------------
+
+local function horse(parent: Instance, name: string, cf: CFrame, _coat: string): Model
+	local rig = newRig(parent, name, "Horse", cf, 1)
+	rig.Model:SetAttribute("Coat", "Bay")
+	local coat = Color3.fromRGB(108, 62, 34)
+	local dark = Color3.fromRGB(28, 22, 20)
+
+	local body = joint(rig, "Body", Vector3.new(0, 4.6, 0))
+	blob(rig, body, "Barrel", Vector3.new(2.4, 2.6, 6.2), at(0, 4.6, 0), coat, M.Fabric)
+	blob(rig, body, "Chest", Vector3.new(2.3, 2.6, 2.4), at(0, 4.6, -2.4), coat, M.Fabric)
+	blob(rig, body, "Rump", Vector3.new(2.5, 2.5, 2.7), at(0, 4.85, 2.3), coat, M.Fabric)
+	-- An old mare: the spine shows a little.
+	blob(rig, body, "Withers", Vector3.new(1.2, 0.9, 1.6), at(0, 5.85, -2.0), coat, M.Fabric)
+
+	local head = joint(rig, "Head", Vector3.new(0, 5.3, -2.9))
+	blob(rig, head, "Neck", Vector3.new(1.3, 3.4, 1.8), at(0, 6.3, -3.55, -38), coat, M.Fabric)
+	blob(rig, head, "Mane", Vector3.new(0.34, 3.3, 0.6), at(0, 6.75, -3.15, -38), dark, M.Fabric)
+	blob(rig, head, "Skull", Vector3.new(1.0, 1.1, 2.7), at(0, 7.05, -5.0, -52), coat, M.Fabric)
+	blob(rig, head, "Muzzle", Vector3.new(0.85, 0.8, 1.0), at(0, 6.3, -5.65, -52), Color3.fromRGB(46, 34, 30), M.SmoothPlastic)
+	blob(rig, head, "Blaze", Vector3.new(0.3, 0.35, 2.2), at(0, 7.3, -5.0, -52), Color3.fromRGB(226, 220, 208), M.Fabric)
+	blob(rig, head, "Forelock", Vector3.new(0.4, 0.5, 0.5), at(0, 7.95, -4.55, -20), dark, M.Fabric)
+	for _, side in { -1, 1 } do
+		blob(rig, head, "Ear", Vector3.new(0.25, 0.65, 0.28), at(side * 0.3, 8.15, -4.35, 8, side * -10), coat, M.Fabric)
+	end
+	eyes(rig, head, 0.48, 7.45, -4.95, 0.2)
+
+	for _, leg in { { "LegFL", -0.6, -2.4 }, { "LegFR", 0.6, -2.4 }, { "LegBL", -0.62, 2.5 }, { "LegBR", 0.62, 2.5 } } do
+		local x, z = leg[2] :: number, leg[3] :: number
+		local j = joint(rig, leg[1] :: string, Vector3.new(x, 3.8, z))
+		blob(rig, j, "Thigh", Vector3.new(0.85, 1.8, 1.25), at(x, 3.4, z), coat, M.Fabric)
+		limb(rig, j, "Forearm", Vector3.new(x, 3.0, z), Vector3.new(x, 1.6, z), 0.45, coat, M.Fabric)
+		limb(rig, j, "Cannon", Vector3.new(x, 1.7, z), Vector3.new(x, 0.45, z), 0.36, dark, M.Fabric)
+		limb(rig, j, "Hoof", Vector3.new(x, 0.5, z), Vector3.new(x, 0, z), 0.5, Color3.fromRGB(52, 46, 42))
+	end
+
+	local tail = joint(rig, "Tail", Vector3.new(0, 5.3, 3.45))
+	blob(rig, tail, "Tail", Vector3.new(0.55, 3.1, 0.7), at(0, 3.95, 3.85, 10), dark, M.Fabric)
+	return finish(rig)
+end
+
+-- Pigs ------------------------------------------------------------------------------------------
+
+local function pig(parent: Instance, name: string, cf: CFrame, coatName: string): Model
+	local rig = newRig(parent, name, "Pig", cf, 1)
+	rig.Model:SetAttribute("Coat", coatName)
+	local skin = Color3.fromRGB(222, 168, 156)
+	local snout = Color3.fromRGB(206, 140, 130)
+
+	local body = joint(rig, "Body", Vector3.new(0, 1.35, 0))
+	blob(rig, body, "Barrel", Vector3.new(2.0, 1.9, 4.0), at(0, 1.4, 0), skin, M.SmoothPlastic)
+	blob(rig, body, "Belly", Vector3.new(1.8, 1.2, 3.0), at(0, 1.0, 0), skin, M.SmoothPlastic)
+	if coatName == "Spotted" then
+		for _, p in { { 0.2, 1.75, -0.6, 1.2, 1.3 }, { -0.1, 1.6, 1.1, 1.0, 1.4 } } do
+			blob(rig, body, "Spot", Vector3.new(2.05, p[4], p[5]), at(p[1], p[2], p[3]), Color3.fromRGB(44, 38, 38), M.SmoothPlastic)
+		end
+	end
+	-- Mud up to the knees.
+	blob(rig, body, "Mud", Vector3.new(1.9, 0.7, 3.4), at(0, 0.62, 0.1), Color3.fromRGB(84, 66, 48), M.Mud)
+
+	local head = joint(rig, "Head", Vector3.new(0, 1.5, -1.8))
+	blob(rig, head, "Skull", Vector3.new(1.5, 1.35, 1.55), at(0, 1.45, -2.2, -8), skin, M.SmoothPlastic)
+	limb(rig, head, "Snout", Vector3.new(0, 1.2, -2.85), Vector3.new(0, 1.15, -3.2), 0.72, snout)
+	for _, side in { -1, 1 } do
+		blob(rig, head, "Nostril", Vector3.new(0.12, 0.16, 0.06), at(side * 0.15, 1.16, -3.2), Color3.fromRGB(70, 40, 40))
+		blob(rig, head, "Ear", Vector3.new(0.55, 0.12, 0.62), at(side * 0.45, 2.05, -2.35, -35, side * -18), skin, M.SmoothPlastic)
+	end
+	eyes(rig, head, 0.42, 1.7, -2.75, 0.14)
+
+	for _, leg in { { "LegFL", -0.55, -1.2 }, { "LegFR", 0.55, -1.2 }, { "LegBL", -0.55, 1.2 }, { "LegBR", 0.55, 1.2 } } do
+		local x, z = leg[2] :: number, leg[3] :: number
+		local j = joint(rig, leg[1] :: string, Vector3.new(x, 0.9, z))
+		limb(rig, j, "Leg", Vector3.new(x, 1.0, z), Vector3.new(x, 0.15, z), 0.44, skin)
+		limb(rig, j, "Trotter", Vector3.new(x, 0.2, z), Vector3.new(x, 0, z), 0.42, Color3.fromRGB(70, 54, 44))
+	end
+
+	local tail = joint(rig, "Tail", Vector3.new(0, 1.75, 2.0))
+	for i, p in { { 0, 1.8, 2.05 }, { 0.1, 1.92, 2.12 }, { 0, 2.0, 2.18 }, { -0.1, 1.92, 2.2 } } do
+		blob(rig, tail, "Curl" .. i, Vector3.one * 0.16, at(p[1], p[2], p[3]), skin)
+	end
+	return finish(rig)
+end
+
+-- Sheep -----------------------------------------------------------------------------------------
+
+local function sheep(parent: Instance, name: string, cf: CFrame, coatName: string): Model
+	local rig = newRig(parent, name, "Sheep", cf, 1)
+	rig.Model:SetAttribute("Coat", coatName)
+	local wool = if coatName == "Grey" then Color3.fromRGB(150, 146, 138) else Color3.fromRGB(218, 210, 192)
+	local face = Color3.fromRGB(36, 32, 30)
+	local rng = Random.new(#name * 97 + math.floor(cf.Position.X * 3))
+
+	local body = joint(rig, "Body", Vector3.new(0, 1.8, 0))
+	blob(rig, body, "Fleece", Vector3.new(2.2, 1.9, 3.3), at(0, 1.85, 0), wool, M.Fabric)
+	-- Lumps in the fleece.
+	for _ = 1, 9 do
+		local x = rng:NextNumber(-0.75, 0.75)
+		local z = rng:NextNumber(-1.2, 1.2)
+		local y = 1.9 + math.sqrt(math.max(0, 1 - (x / 1.1) ^ 2 - (z / 1.65) ^ 2)) * 0.75
+		blob(rig, body, "Tuft", Vector3.one * rng:NextNumber(0.8, 1.1), at(x, y, z), wool, M.Fabric)
+	end
+
+	local head = joint(rig, "Head", Vector3.new(0, 2.15, -1.45))
+	blob(rig, head, "Skull", Vector3.new(0.8, 0.95, 1.25), at(0, 2.3, -2.0, -32), face, M.Fabric)
+	blob(rig, head, "WoolCap", Vector3.new(0.95, 0.75, 0.9), at(0, 2.72, -1.75), wool, M.Fabric)
+	for _, side in { -1, 1 } do
+		blob(rig, head, "Ear", Vector3.new(0.62, 0.16, 0.26), at(side * 0.52, 2.55, -1.9, 0, side * -15), face, M.Fabric)
+	end
+	eyes(rig, head, 0.33, 2.5, -2.2, 0.13)
+
+	for _, leg in { { "LegFL", -0.55, -1.0 }, { "LegFR", 0.55, -1.0 }, { "LegBL", -0.55, 1.0 }, { "LegBR", 0.55, 1.0 } } do
+		local x, z = leg[2] :: number, leg[3] :: number
+		local j = joint(rig, leg[1] :: string, Vector3.new(x, 1.15, z))
+		limb(rig, j, "Leg", Vector3.new(x, 1.25, z), Vector3.new(x, 0, z), 0.24, face, M.Fabric)
+	end
+
+	local tail = joint(rig, "Tail", Vector3.new(0, 2.0, 1.65))
+	blob(rig, tail, "Tail", Vector3.new(0.5, 0.75, 0.42), at(0, 1.7, 1.78), wool, M.Fabric)
+	return finish(rig)
+end
+
+-- Hens ------------------------------------------------------------------------------------------
+
+local HEN: { [string]: { Body: Color3, Wing: Color3 } } = {
+	Red = { Body = Color3.fromRGB(146, 72, 38), Wing = Color3.fromRGB(118, 54, 30) },
+	White = { Body = Color3.fromRGB(236, 232, 222), Wing = Color3.fromRGB(214, 208, 196) },
+	Speckled = { Body = Color3.fromRGB(104, 98, 90), Wing = Color3.fromRGB(196, 190, 180) },
+	Black = { Body = Color3.fromRGB(34, 32, 36), Wing = Color3.fromRGB(46, 50, 56) },
+}
+
+local function hen(parent: Instance, name: string, cf: CFrame, coatName: string): Model
+	local coat = HEN[coatName] or HEN.Red
+	local rig = newRig(parent, name, "Hen", cf, 1)
+	rig.Model:SetAttribute("Coat", coatName)
+	local red = Color3.fromRGB(196, 36, 30)
+	local yellow = Color3.fromRGB(222, 170, 60)
+
+	local body = joint(rig, "Body", Vector3.new(0, 0.75, 0))
+	blob(rig, body, "Body", Vector3.new(0.72, 0.75, 1.0), at(0, 0.78, 0.05, 12), coat.Body, M.Fabric)
+	blob(rig, body, "Breast", Vector3.new(0.6, 0.6, 0.55), at(0, 0.85, -0.3), coat.Body, M.Fabric)
+	for _, side in { -1, 1 } do
+		blob(rig, body, "Wing", Vector3.new(0.14, 0.5, 0.75), at(side * 0.34, 0.85, 0.08, 10), coat.Wing, M.Fabric)
+	end
+
+	local head = joint(rig, "Head", Vector3.new(0, 1.0, -0.35))
+	blob(rig, head, "Neck", Vector3.new(0.34, 0.5, 0.36), at(0, 1.08, -0.4, -10), coat.Body, M.Fabric)
+	blob(rig, head, "Skull", Vector3.new(0.36, 0.38, 0.42), at(0, 1.28, -0.48), coat.Body, M.Fabric)
+	blob(rig, head, "Comb", Vector3.new(0.07, 0.22, 0.32), at(0, 1.5, -0.47), red)
+	blob(rig, head, "Wattle", Vector3.new(0.07, 0.16, 0.1), at(0, 1.1, -0.66), red)
+	blob(rig, head, "Beak", Vector3.new(0.09, 0.08, 0.2), at(0, 1.24, -0.72, -12), yellow)
+	eyes(rig, head, 0.15, 1.33, -0.6, 0.06)
+
+	local tail = joint(rig, "Tail", Vector3.new(0, 0.95, 0.45))
+	blob(rig, tail, "TailFeathers", Vector3.new(0.12, 0.62, 0.42), at(0, 1.15, 0.58, 30), coat.Wing, M.Fabric)
+
+	for _, leg in { { "LegL", -0.14 }, { "LegR", 0.14 } } do
+		local x = leg[2] :: number
+		local j = joint(rig, leg[1] :: string, Vector3.new(x, 0.48, 0.05))
+		limb(rig, j, "Shank", Vector3.new(x, 0.5, 0.05), Vector3.new(x, 0.03, 0.05), 0.07, yellow)
+		blob(rig, j, "Foot", Vector3.new(0.16, 0.04, 0.24), at(x, 0.02, 0), yellow)
+	end
+	return finish(rig)
+end
+
+local BUILDERS: { [string]: (Instance, string, CFrame, string) -> Model } = {
+	Cow = cow,
+	Horse = horse,
+	Pig = pig,
+	Sheep = sheep,
+	Hen = hen,
+}
+
+-- Placing them ----------------------------------------------------------------------------------
+
+local function encodeAvoid(list: { Vector3 }?): string
+	local parts = {}
+	for _, c in list or {} do
+		table.insert(parts, string.format("%.2f,%.2f,%.2f", c.X, c.Y, c.Z))
+	end
+	return table.concat(parts, ";")
+end
+
+-- A pen full of one kind of animal, one per entry in opts.Coats.
+function Livestock.Herd(parent: Instance, species: string, opts: HerdOptions): { Model }
+	local folder = Build.Folder(species .. "Herd", parent)
+	local rng = Random.new(#species * 131)
+	local build = BUILDERS[species]
+	local made = {}
+	for i, coat in opts.Coats do
+		local spot = opts.Spots[(i - 1) % #opts.Spots + 1]
+		local yaw = rng:NextNumber(0, math.pi * 2)
+		local cf = CFrame.new(spot.X, 0, spot.Y) * CFrame.Angles(0, yaw, 0)
+		local model = build(folder, species, cf, coat)
+		model:SetAttribute("Ground", 0)
+		model:SetAttribute("PenMin", opts.PenMin)
+		model:SetAttribute("PenMax", opts.PenMax)
+		model:SetAttribute("Avoid", encodeAvoid(opts.Avoid))
+		if opts.Shelter then
+			model:SetAttribute("Shelter", opts.Shelter)
+			model:SetAttribute("ShelterDoor", opts.ShelterDoor or opts.Shelter)
+		end
+		table.insert(made, model)
+	end
+	return made
+end
+
+-- One animal shut in a stall, facing the stall's gate (+Z), or `yaw` degrees off it.
+function Livestock.Stabled(parent: Instance, species: string, name: string, spot: Vector3, coat: string, yaw: number?): Model
+	local a = math.rad(yaw or 0)
+	local cf = CFrame.lookAt(spot, spot + Vector3.new(math.sin(a), 0, math.cos(a)))
+	local model = BUILDERS[species](parent, name, cf, coat)
+	model:SetAttribute("Ground", spot.Y)
+	model:SetAttribute("Stabled", true)
+	model:SetAttribute("Home", spot)
+	return model
+end
+
+-- Hens, which keep together and peck about. With opts.Home and opts.Inside they go up the
+-- ramp and into the coop when workspace.HensIn is set.
+function Livestock.Flock(parent: Instance, opts: FlockOptions): { Model }
+	local folder = Build.Folder("Hens", parent)
+	local rng = Random.new(math.floor(opts.PenMin.X * 10))
+	local made = {}
+	for _, coat in opts.Coats do
+		local x = rng:NextNumber(opts.PenMin.X, opts.PenMax.X)
+		local z = rng:NextNumber(opts.PenMin.Y, opts.PenMax.Y)
+		local cf = CFrame.new(x, opts.Ground, z) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		local model = hen(folder, "Hen", cf, coat)
+		model:SetAttribute("Ground", opts.Ground)
+		model:SetAttribute("PenMin", opts.PenMin)
+		model:SetAttribute("PenMax", opts.PenMax)
+		model:SetAttribute("Flock", true)
+		if opts.Home and opts.Inside then
+			model:SetAttribute("PopDoor", opts.Home)
+			model:SetAttribute("InsideMin", opts.Inside.Min)
+			model:SetAttribute("InsideMax", opts.Inside.Max)
+			model:SetAttribute("InsideGround", opts.Inside.Ground)
+		end
+		table.insert(made, model)
+	end
+	return made
+end
+
+return Livestock
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="24">
           <Properties>
             <string name="Name">MeshManifest</string>
             <string name="Source"><![CDATA[--!strict
@@ -2815,7 +3980,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="22">
+        <Item class="ModuleScript" referent="25">
           <Properties>
             <string name="Name">Meshes</string>
             <string name="Source"><![CDATA[--!strict
@@ -3004,7 +4169,7 @@ return Meshes
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="23">
+        <Item class="ModuleScript" referent="26">
           <Properties>
             <string name="Name">Nature</string>
             <string name="Source"><![CDATA[--!strict
@@ -3524,7 +4689,7 @@ return Nature
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="24">
+        <Item class="ModuleScript" referent="27">
           <Properties>
             <string name="Name">Outdoor</string>
             <string name="Source"><![CDATA[--!strict
@@ -3539,6 +4704,7 @@ local Meshes = require(script.Parent.Meshes)
 local Vehicles = require(script.Parent.Vehicles)
 local Terrain = require(script.Parent.Terrain)
 local Doors = require(script.Parent.Parent.Doors)
+local BarnRooms = require(script.Parent.BarnRooms)
 
 local Outdoor = {}
 
@@ -3672,6 +4838,9 @@ local function buildPorch(outside: Instance, refs: { [string]: any })
 	railing(porch, Vector3.new(-21.6, 0, -26.3), Vector3.new(-21.6, 0, -20.9))
 	railing(porch, Vector3.new(-2.4, 0, -26.3), Vector3.new(-2.4, 0, -20.9))
 
+	-- A doorbell beside the front door, with a little lit button.
+	box(porch, "DoorbellPlate", Vector3.new(0.4, 0.6, 0.08), CFrame.new(-15.2, 4.6, -20.68), Color3.fromRGB(196, 160, 70), M.Metal, { CanQuery = false })
+	refs.Doorbell = box(porch, "Doorbell", Vector3.new(0.22, 0.22, 0.1), CFrame.new(-15.2, 4.6, -20.74), Color3.fromRGB(255, 220, 150), M.Neon, { CastShadow = false })
 	refs.Doormat = box(porch, "Doormat", Vector3.new(3.2, 0.12, 2), CFrame.new(-12, 1.06, -21.4), Color3.fromRGB(110, 84, 54), M.Fabric)
 	local porchLamp = box(porch, "PorchLight", Vector3.new(0.7, 1, 0.7), CFrame.new(-9, 7.6, -20.9), Color3.fromRGB(255, 226, 170), M.Neon, { CastShadow = false })
 	box(porch, "LampBracket", Vector3.new(0.3, 0.3, 0.4), CFrame.new(-9, 8.2, -20.75), Color3.fromRGB(40, 40, 40), M.Metal)
@@ -3736,12 +4905,19 @@ end
 -- Vehicles ----------------------------------------------------------------------------------------
 
 local function buildVehicles(outside: Instance, staging: Instance, refs: { [string]: any })
-	local car = Vehicles.Car("CaseyCar", outside, CFrame.lookAt(Vector3.new(-22, 0, -48), Vector3.new(-22, 0, 0)), Color3.fromRGB(122, 44, 40))
+	-- Casey's car, where it limped onto the shoulder of County Road 9 with a shredded front
+	-- tyre, sitting a little low on that corner. The opening cutscene drives it here.
+	local carCF = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0)) * CFrame.Angles(math.rad(0.8), 0, math.rad(-1.6))
+	local car = Vehicles.Car("CaseyCar", outside, carCF, Color3.fromRGB(122, 44, 40))
 	refs.CarTrunk = car.Parts.Trunk
 	refs.Car = car
+	-- The driver's eye, in the car's own space (front is -Z, the driver sits on the left).
+	refs.DriverSeat = CFrame.new(-1.3, 3.75, -0.3)
 
-	refs.GrandpaTruck = Vehicles.Truck("GrandpaTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
-	refs.StrangerTruck = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(4, 0, -161), Vector3.new(-40, 0, -161)), Color3.fromRGB(58, 52, 46), true)
+	-- The Wrens' pickup, parked by the house where they left it. It hasn't moved in a week.
+	refs.WaltTruck = Vehicles.Truck("WaltTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
+	-- His truck, which turns up at the end of the driveway in chapter 2.
+	refs.StrangerTruck = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(-13, 0, -160.6), Vector3.new(-60, 0, -160.6)), Color3.fromRGB(58, 52, 46), true)
 
 	local police = Vehicles.Car("PoliceCar", staging, CFrame.lookAt(Vector3.new(-10, 0, -44), Vector3.new(-12, 0, 0)), Color3.fromRGB(230, 230, 230), "Police")
 	local barBase = police.Parts.Roof.CFrame
@@ -3857,32 +5033,22 @@ local function buildBarn(outside: Instance, refs: { [string]: any })
 	refs.LoftLantern.Enabled = false
 	refs.LoftZone = { Min = Vector3.new(80, 9, 10), Max = Vector3.new(100, 20, 50) }
 
-	-- Ground floor: hay, stalls, workbench, generator.
-	local hay = Color3.fromRGB(186, 160, 90)
-	for _, p in { Vector3.new(66, 1.2, 46), Vector3.new(70.5, 1.2, 46), Vector3.new(66, 3.6, 46), Vector3.new(84, 1.2, 47), Vector3.new(64, 1.2, 14), Vector3.new(97, 1.2, 46), Vector3.new(97, 3.6, 46) } do
-		box(barn, "HayBale", Vector3.new(4, 2.4, 2.6), CFrame.new(p), hay, M.Grass)
-	end
-	for _, x in { 70, 78 } do
-		box(barn, "Stall", Vector3.new(0.5, 5, 8), CFrame.new(x, 2.5, 14.5), WOOD, M.WoodPlanks)
-	end
-	for _, y in { 2, 3.6 } do
-		box(barn, "StallRail", Vector3.new(7.6, 0.3, 0.3), CFrame.new(74, y, 18.5), WOOD, M.Wood)
-	end
-	for i, p in { Vector3.new(74, 0.7, 12.5), Vector3.new(75.9, 0.7, 12.7), Vector3.new(74.9, 1.7, 12.6) } do
-		box(barn, "FeedSack", Vector3.new(1.8, 1, 1.3), CFrame.new(p) * CFrame.Angles(0, i * 0.3, 0), Color3.fromRGB(196, 182, 150), M.Fabric)
-	end
+	-- Ground floor. The rooms, stalls and his trophy room are in BarnRooms; this is the
+	-- workbench on the east wall and the junk round it.
+	BarnRooms.Build(barn, refs)
 	box(barn, "Workbench", Vector3.new(2.6, 3, 8), CFrame.new(98.5, 1.5, 30), WOOD, M.Wood)
 	box(barn, "Vise", Vector3.new(0.6, 0.5, 0.8), CFrame.new(97.6, 3.25, 32.8), Color3.fromRGB(50, 60, 70), M.Metal)
 	box(barn, "Shelf", Vector3.new(1.2, 0.2, 8), CFrame.new(99.2, 6.4, 30), WOOD, M.Wood)
 	for i = 0, 4 do
 		Build.Cylinder({ Name = "Jar", Size = Vector3.new(0.5, 0.7, 0.5), Base = Vector3.new(99.2, 6.5, 27 + i * 1.4), Color = Color3.fromRGB(150, 140, 100), Material = M.Glass, Transparency = 0.3, Parent = barn })
 	end
-	refs.GasCan = box(barn, "GasCan", Vector3.new(0.7, 1.2, 1.1), CFrame.new(98.3, 3.6, 27), Color3.fromRGB(170, 30, 25))
-	for _, p in { Vector3.new(97.6, 0.2, 36.4), Vector3.new(97.4, 0.2, 38.6) } do
+	-- Where the gas can used to sit: a clean rectangle in the dust.
+	box(barn, "DustMark", Vector3.new(0.75, 0.02, 1.15), CFrame.new(98.3, 3.01, 27), Color3.fromRGB(150, 116, 80), M.Wood, { CanQuery = false, CanCollide = false })
+	for _, p in { Vector3.new(87, 0.2, 12.4), Vector3.new(87.2, 0.2, 14.8) } do
 		Build.Cylinder({ Name = "Drum", Size = Vector3.new(2, 3, 2), Base = p, Color = Color3.fromRGB(60, 80, 110), Material = M.CorrodedMetal, Parent = barn })
 	end
 	for i = 0, 2 do
-		Build.Cylinder({ Name = "OldTire", Size = Vector3.new(2.6, 0.85, 2.6), Base = Vector3.new(62.6, 0.2 + i * 0.85, 45.6), Color = Color3.fromRGB(28, 28, 28), Material = M.Rubber, Parent = barn })
+		Build.Cylinder({ Name = "OldTire", Size = Vector3.new(2.6, 0.85, 2.6), Base = Vector3.new(88.4, 0.2 + i * 0.85, 19.4), Color = Color3.fromRGB(28, 28, 28), Material = M.Rubber, Parent = barn })
 	end
 
 	-- Tools hanging on the south wall.
@@ -3958,8 +5124,14 @@ local function buildCoop(outside: Instance, refs: { [string]: any })
 	for i, x in { 36.6, 37.9, 39.2, 40.5 } do
 		hen(coop, CFrame.new(x, 2.52, 49) * CFrame.Angles(0, (i % 2) * 0.3 - 0.15, 0), colours[i], true)
 	end
-	hen(coop, CFrame.lookAt(Vector3.new(40.6, 0.5, 46.6), Vector3.new(37, 0.5, 46.8)), colours[2], false)
-	hen(coop, CFrame.lookAt(Vector3.new(36.2, 0.5, 46.4), Vector3.new(38, 0.5, 44)), colours[1], false)
+	-- The waterer (bone dry) and a hanging feeder. The hens on the floor and out in the run
+	-- walk about: they're in Map/Livestock.
+	refs.HenWater = Build.Cylinder({ Name = "HenWaterer", Size = Vector3.new(1.1, 1.2, 1.1), Base = Vector3.new(40.8, 0.5, 45.2), Color = Color3.fromRGB(150, 156, 156), Material = M.CorrodedMetal, Parent = coop })
+	Build.Cylinder({ Name = "WatererBase", Size = Vector3.new(1.6, 0.15, 1.6), Base = Vector3.new(40.8, 0.5, 45.2), Color = Color3.fromRGB(130, 136, 136), Material = M.CorrodedMetal, Parent = coop })
+	Build.Cylinder({ Name = "Feeder", Size = Vector3.new(1.0, 1.4, 1.0), Base = Vector3.new(38.2, 1.3, 46.2), Color = Color3.fromRGB(140, 146, 146), Material = M.Metal, Parent = coop })
+	Build.Rod(Vector3.new(38.2, 2.7, 46.2), Vector3.new(38.2, 6.2, 46.2), 0.05, look(coop, "FeederWire", Color3.fromRGB(90, 90, 90), M.Metal, { CanQuery = false, CanCollide = false }))
+	box(coop, "CoopStraw", Vector3.new(7.4, 0.06, 5.4), CFrame.new(38, 0.53, 47), Color3.fromRGB(196, 168, 98), M.Grass, { CanQuery = false, CanCollide = false, CastShadow = false })
+	box(coop, "EggBasket", Vector3.new(1.1, 0.5, 0.8), CFrame.new(35.2, 2.5, 45.0), Color3.fromRGB(150, 120, 80), M.Fabric, { CanQuery = false })
 
 	-- The chicken run on the east side: posts, a wire grid and a little ramp from the pop door.
 	local post = look(coop, "RunPost", WOOD, M.Wood, { CanQuery = false })
@@ -3987,6 +5159,85 @@ local function buildCoop(outside: Instance, refs: { [string]: any })
 	box(coop, "PopDoor", Vector3.new(0.06, 1.2, 1), CFrame.new(42.23, 1.3, 47), Color3.fromRGB(24, 20, 16), nil, { CanQuery = false })
 	Build.Strut(Vector3.new(42.3, 0.95, 47), Vector3.new(44.2, 0.05, 47), 1, 0.12, look(coop, "Ramp", WOOD, M.WoodPlanks, { CanQuery = false }))
 	Build.Cylinder({ Name = "FeedBucket", Size = Vector3.new(1, 1.1, 1), Base = Vector3.new(43.2, 0, 42.6), Color = Color3.fromRGB(110, 112, 110), Material = M.CorrodedMetal, Parent = coop })
+end
+
+-- Smokehouse ---------------------------------------------------------------------------------------
+
+-- A little board shed north of the house: hooks in the rafters, an old fire pit, salt, and a
+-- pile of clothes in the corner that don't belong to anybody who lives here.
+local function buildSmokehouse(outside: Instance, refs: { [string]: any })
+	local shed = Build.Folder("Smokehouse", outside)
+	local boards = Color3.fromRGB(86, 72, 62)
+	local stone = Color3.fromRGB(112, 108, 102)
+	box(shed, "SmokehouseFloor", Vector3.new(8, 0.3, 8), CFrame.new(23, 0.15, 42), Color3.fromRGB(64, 60, 56), M.Slate)
+	for _, f in { { 23, 37.8, 8.8, 0.6 }, { 23, 46.2, 8.8, 0.6 }, { 18.8, 42, 0.6, 8.8 }, { 27.2, 42, 0.6, 8.8 } } do
+		box(shed, "Footing", Vector3.new(f[3], 0.8, f[4]), CFrame.new(f[1], 0.2, f[2]), stone, M.Cobblestone)
+	end
+	local function wall(x1: number, z1: number, x2: number, z2: number, door: boolean?)
+		Build.Wall(x1, z1, x2, z2, {
+			Base = 0.3,
+			Height = 6.7,
+			Thickness = 0.4,
+			Color = boards,
+			Material = M.WoodPlanks,
+			Openings = if door then { { At = 4, Width = 3.2, Bottom = 0.3, Top = 6.3 } } else nil,
+			Parent = shed,
+			Name = "SmokehouseWall",
+		})
+	end
+	wall(19, 38, 27, 38, true)
+	wall(19, 46, 27, 46)
+	wall(19, 38, 19, 46)
+	wall(27, 38, 27, 46)
+	Doors.Create({ Id = "Smokehouse", Parent = shed, Hinge = Vector3.new(21.4, 0.3, 38), Direction = Vector3.xAxis, Width = 3.2, Height = 6, OpenAngle = -95, Thickness = 0.25, Color = Color3.fromRGB(74, 60, 50) })
+
+	-- Gabled roof, soot-black underneath, with a vent on the ridge.
+	local rise, run = 2.6, 4.6
+	local slope = math.atan2(rise, run)
+	local len = math.sqrt(rise * rise + run * run)
+	for _, side in { -1, 1 } do
+		box(shed, "SmokehouseRoof", Vector3.new(9.2, 0.35, len + 0.4), CFrame.new(23, 7.2 + rise / 2, 42 + side * run / 2) * CFrame.Angles(side * slope, 0, 0), Color3.fromRGB(60, 58, 58), M.CorrodedMetal)
+	end
+	for _, x in { 19, 27 } do
+		Build.Wedge({ Name = "SmokehouseGable", Size = Vector3.new(0.4, rise, 4), CFrame = CFrame.new(x, 7 + rise / 2, 40), Color = boards, Material = M.WoodPlanks, Parent = shed })
+		Build.Wedge({ Name = "SmokehouseGable", Size = Vector3.new(0.4, rise, 4), CFrame = CFrame.new(x, 7 + rise / 2, 44) * CFrame.Angles(0, math.pi, 0), Color = boards, Material = M.WoodPlanks, Parent = shed })
+	end
+	box(shed, "RoofVent", Vector3.new(1.6, 1, 1.6), CFrame.new(23, 10.2, 42), Color3.fromRGB(70, 66, 64), M.Metal)
+	box(shed, "VentCap", Vector3.new(2.2, 0.2, 2.2), CFrame.new(23, 10.8, 42), Color3.fromRGB(60, 58, 58), M.Metal)
+
+	-- Inside: two rafters full of empty hooks, and two hams still hanging in their cloth.
+	local iron = Color3.fromRGB(40, 38, 36)
+	for _, z in { 40.6, 43.4 } do
+		box(shed, "Rafter", Vector3.new(7.6, 0.4, 0.4), CFrame.new(23, 6.4, z), Color3.fromRGB(50, 40, 34), M.Wood)
+		for x = 19.9, 26.1, 0.8 do
+			box(shed, "Hook", Vector3.new(0.06, 0.5, 0.06), CFrame.new(x, 5.95, z), iron, M.Metal, { CanQuery = false, CanCollide = false })
+			box(shed, "HookTip", Vector3.new(0.06, 0.06, 0.22), CFrame.new(x, 5.72, z - 0.08), iron, M.Metal, { CanQuery = false, CanCollide = false })
+		end
+	end
+	for _, h in { Vector3.new(21.5, 4.6, 40.6), Vector3.new(25.1, 4.7, 43.4) } do
+		box(shed, "Ham", Vector3.new(0.9, 1.4, 0.8), CFrame.new(h), Color3.fromRGB(190, 176, 150), M.Fabric, { CanCollide = false })
+		box(shed, "HamString", Vector3.new(0.05, 0.6, 0.05), CFrame.new(h + Vector3.new(0, 1.0, 0)), Color3.fromRGB(150, 130, 100), M.Fabric, { CanQuery = false, CanCollide = false })
+	end
+	Build.Cylinder({ Name = "FirePit", Size = Vector3.new(2.6, 0.3, 2.6), Base = Vector3.new(23, 0.3, 42.2), Color = Color3.fromRGB(30, 28, 26), Material = M.Slate, Parent = shed })
+	box(shed, "SaltBench", Vector3.new(1.4, 2, 5), CFrame.new(26, 1.3, 42), Color3.fromRGB(110, 88, 64), M.WoodPlanks)
+	box(shed, "SaltBox", Vector3.new(1, 0.7, 1.3), CFrame.new(26, 2.65, 41.2), Color3.fromRGB(150, 120, 86), M.Wood)
+	box(shed, "Salt", Vector3.new(0.9, 0.1, 1.2), CFrame.new(26, 3.0, 41.2), Color3.fromRGB(236, 236, 230), M.Sand, { CanQuery = false })
+	box(shed, "Soot", Vector3.new(7.5, 3, 0.05), CFrame.new(23, 5.2, 45.75), Color3.fromRGB(26, 24, 22), M.Slate, { CanQuery = false, CanCollide = false, CastShadow = false })
+	box(shed, "Soot", Vector3.new(0.05, 3, 7.5), CFrame.new(19.25, 5.2, 42), Color3.fromRGB(26, 24, 22), M.Slate, { CanQuery = false, CanCollide = false, CastShadow = false })
+	-- His spare straw hat on a nail by the door.
+	box(shed, "HatCrown", Vector3.new(0.9, 0.5, 0.9), CFrame.new(19.7, 5.0, 39.0) * CFrame.Angles(0, 0, math.rad(80)), Color3.fromRGB(196, 170, 104), M.Fabric, { CanQuery = false })
+	Build.Disc(CFrame.new(19.55, 5.0, 39.0) * CFrame.Angles(0, 0, 0), 1.9, 0.08, look(shed, "HatBrim", Color3.fromRGB(190, 164, 98), M.Fabric, { CanQuery = false, CanCollide = false }))
+
+	-- The clothes. A woman's denim jacket with a college patch, a red windbreaker, a pair of
+	-- sneakers, a man's work shirt. Folded, like he's keeping them.
+	local pile = Build.Model("ClothesPile", shed)
+	refs.ClothesPile = box(pile, "DenimJacket", Vector3.new(1.6, 0.3, 1.3), CFrame.new(20.4, 0.45, 44.8) * CFrame.Angles(0, 0.3, 0), Color3.fromRGB(70, 96, 140), M.Fabric)
+	box(pile, "Windbreaker", Vector3.new(1.5, 0.25, 1.2), CFrame.new(20.5, 0.72, 44.9) * CFrame.Angles(0, -0.2, 0), Color3.fromRGB(170, 40, 36), M.Fabric, { CanQuery = false })
+	box(pile, "WorkShirt", Vector3.new(1.4, 0.2, 1.1), CFrame.new(20.4, 0.94, 44.8) * CFrame.Angles(0, 0.5, 0), Color3.fromRGB(150, 140, 110), M.Fabric, { CanQuery = false })
+	box(pile, "Patch", Vector3.new(0.35, 0.03, 0.35), CFrame.new(20.6, 0.61, 44.5), Color3.fromRGB(190, 30, 30), M.Fabric, { CanQuery = false, CanCollide = false })
+	for _, dx in { -0.35, 0.35 } do
+		box(pile, "Sneaker", Vector3.new(0.4, 0.35, 0.95), CFrame.new(21.9 + dx, 0.48, 45.1) * CFrame.Angles(0, 0.2, 0), Color3.fromRGB(226, 226, 230), M.Fabric, { CanQuery = false })
+	end
 end
 
 -- Woodpile -----------------------------------------------------------------------------------------
@@ -4021,6 +5272,7 @@ function Outdoor.Build(map: Instance, refs: { [string]: any })
 	buildBarn(outside, refs)
 	buildCoop(outside, refs)
 	buildWoodpile(outside, refs)
+	buildSmokehouse(outside, refs)
 
 	refs.GlimpseSpot = CFrame.lookAt(Vector3.new(Terrain.Glimpse.X, 0, Terrain.Glimpse.Y), Vector3.new(38, 0, 42))
 
@@ -4042,7 +5294,7 @@ return Outdoor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="25">
+        <Item class="ModuleScript" referent="28">
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
@@ -4056,6 +5308,9 @@ local Terrain = require(script.Parent.Terrain)
 local Meshes = require(script.Parent.Meshes)
 
 local Props = {}
+
+-- The mailbox at the end of the driveway, for the story to hang a "Look" on.
+Props.Mailbox = nil :: BasePart?
 
 local M = Enum.Material
 type P = { [string]: any }
@@ -4339,6 +5594,8 @@ local function railFence(parent: Instance, points: { Vector2 }, gaps: { { number
 	end
 end
 
+Props.RailFence = railFence
+
 -- Barbed-wire fence along a straight line, posts every ~9 studs.
 local function wireFence(parent: Instance, a: Vector2, b: Vector2)
 	local post = props(parent, "FencePost", Color3.fromRGB(56, 66, 52), M.Metal)
@@ -4452,6 +5709,12 @@ local function roadside(parent: Instance)
 	box(folder, "MailboxTop", Vector3.new(2, 1.2, 1.2), CFrame.new(mx, 4.4, mz - 0.1) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(64, 66, 70), M.Metal, { Shape = Enum.PartType.Cylinder })
 	box(folder, "MailboxFlag", Vector3.new(0.08, 0.35, 0.6), CFrame.new(mx + 0.66, 4.5, mz + 0.3), Color3.fromRGB(180, 40, 34), M.Metal)
 	textOn(mailbox, Enum.NormalId.Left, "WRENFIELD", Color3.fromRGB(230, 228, 220))
+	-- Stuffed so full the door won't shut: a week of mail nobody's collected.
+	box(folder, "MailboxDoor", Vector3.new(1.2, 0.9, 0.08), CFrame.new(mx, 3.6, mz - 1.25) * CFrame.Angles(math.rad(-70), 0, 0), Color3.fromRGB(64, 66, 70), M.Metal, { CanQuery = false })
+	for i, c in { Color3.fromRGB(236, 232, 220), Color3.fromRGB(214, 200, 160), Color3.fromRGB(230, 226, 214) } do
+		box(folder, "Mail", Vector3.new(0.9, 0.05, 0.7), CFrame.new(mx + (i - 2) * 0.12, 3.75 + i * 0.07, mz - 1.2) * CFrame.Angles(0, (i - 2) * 0.3, 0), c, M.SmoothPlastic, { CanQuery = false, CanCollide = false })
+	end
+	Props.Mailbox = mailbox
 	-- Deer crossing sign along the road.
 	local sx, sz = 40, -152.6
 	box(folder, "SignPost", Vector3.new(0.25, 7.5, 0.25), CFrame.new(sx, 3.2, sz), Color3.fromRGB(150, 150, 150), M.Metal)
@@ -4493,7 +5756,7 @@ return Props
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="26">
+        <Item class="ModuleScript" referent="29">
           <Properties>
             <string name="Name">Terrain</string>
             <string name="Source"><![CDATA[--!strict
@@ -4722,6 +5985,14 @@ local function paintFarm(terrain: Terrain)
 	strip(Vector3.new(58, 0, 2), Vector3.new(94, 0, -64), 6, M.Ground) -- tractor track
 	strip(Vector3.new(94, 0, -64), Vector3.new(94, 0, -140), 5, M.Ground) -- along the corn
 	patch(terrain, 56, 30, 6, M.Mud) -- churned up in front of the barn doors
+	-- Animal pens (Map/Farmyard): the sty is all trodden dirt with a wallow, and the sheep and
+	-- cattle have worn the grass away at their gates, troughs and sheds.
+	terrain:FillBlock(CFrame.new(113, -4, -11), Vector3.new(18, 8.2, 26), M.Ground)
+	patch(terrain, 110, -6, 5, M.Mud)
+	patch(terrain, 116, -1, 3, M.Mud)
+	for _, spot in { { -51, 13, 4 }, { -51, 22, 3 }, { -58, 14, 5 }, { -97, -86, 6 }, { -44, -84, 6 }, { -80, -84, 6 } } do
+		patch(terrain, spot[1], spot[2], spot[3], M.Ground)
+	end
 
 	-- County road with gravel shoulders.
 	terrain:FillBlock(CFrame.new(30, -4, Terrain.RoadZ), Vector3.new(900, 8.2, 18), M.Ground)
@@ -4807,7 +6078,7 @@ return Terrain
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="27">
+        <Item class="ModuleScript" referent="30">
           <Properties>
             <string name="Name">Vehicles</string>
             <string name="Source"><![CDATA[--!strict
@@ -4999,7 +6270,7 @@ return Vehicles
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="28">
+        <Item class="ModuleScript" referent="31">
           <Properties>
             <string name="Name">Wardrobe</string>
             <string name="Source"><![CDATA[--!strict
@@ -5089,7 +6360,7 @@ return Wardrobe
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="29">
+      <Item class="ModuleScript" referent="32">
         <Properties>
           <string name="Name">Passes</string>
           <string name="Source"><![CDATA[--!strict
@@ -5302,7 +6573,7 @@ return Passes
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="30">
+      <Item class="ModuleScript" referent="33">
         <Properties>
           <string name="Name">Progress</string>
           <string name="Source"><![CDATA[--!strict
@@ -5368,7 +6639,7 @@ return Progress
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="31">
+      <Item class="ModuleScript" referent="34">
         <Properties>
           <string name="Name">Session</string>
           <string name="Source"><![CDATA[--!strict
@@ -5761,7 +7032,7 @@ return Session
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="32">
+      <Item class="ModuleScript" referent="35">
         <Properties>
           <string name="Name">Stalker</string>
           <string name="Source"><![CDATA[--!strict
@@ -6285,7 +7556,7 @@ return Stalker
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="33">
+      <Item class="ModuleScript" referent="36">
         <Properties>
           <string name="Name">Story</string>
           <string name="Source"><![CDATA[--!strict
@@ -6338,7 +7609,7 @@ end
 return Story
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="34">
+        <Item class="ModuleScript" referent="37">
           <Properties>
             <string name="Name">Caught</string>
             <string name="Source"><![CDATA[--!strict
@@ -6452,7 +7723,7 @@ return Caught
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="35">
+        <Item class="ModuleScript" referent="38">
           <Properties>
             <string name="Name">Chapter1</string>
             <string name="Source"><![CDATA[--!strict
@@ -6676,7 +7947,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="36">
+        <Item class="ModuleScript" referent="39">
           <Properties>
             <string name="Name">Chapter2</string>
             <string name="Source"><![CDATA[--!strict
@@ -6808,7 +8079,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="37">
+        <Item class="ModuleScript" referent="40">
           <Properties>
             <string name="Name">Chapter3</string>
             <string name="Source"><![CDATA[--!strict
@@ -7231,7 +8502,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="38">
+        <Item class="ModuleScript" referent="41">
           <Properties>
             <string name="Name">Chapter4</string>
             <string name="Source"><![CDATA[--!strict
@@ -7557,9 +8828,9 @@ return function(S: Session, entry: string): string
 		man:Despawn()
 	end)
 	task.wait(12)
-	Audio.Play("TruckIdle", R.GrandpaTruck.Parts.Hood.Position)
+	Audio.Play("TruckIdle", R.WaltTruck.Parts.Hood.Position)
 	task.wait(2)
-	R.GrandpaTruck.Model.Parent = nil
+	R.WaltTruck.Model.Parent = nil
 	S:Think("An engine. Grandpa's truck.")
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)
@@ -7570,7 +8841,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="39">
+        <Item class="ModuleScript" referent="42">
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
@@ -7636,7 +8907,7 @@ return Props
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="40">
+        <Item class="ModuleScript" referent="43">
           <Properties>
             <string name="Name">Telephone</string>
             <string name="Source"><![CDATA[--!strict
@@ -7737,15 +9008,15 @@ return Telephone
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="41">
+  <Item class="StarterPlayer" referent="44">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="42">
+    <Item class="StarterPlayerScripts" referent="45">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="43">
+      <Item class="LocalScript" referent="46">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -7764,6 +9035,7 @@ local CameraController = require(script.CameraController)
 local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
+local Livestock = require(script.Livestock)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
 local TouchControls = require(script.TouchControls)
@@ -7792,6 +9064,7 @@ end)
 
 CameraController.Start()
 Ambient.Start()
+Livestock.Start()
 
 Hud.TouchMode = TouchControls.Active
 Interactor.OnTargetChanged = function(prompt)
@@ -7959,7 +9232,7 @@ Movement.Blocked = true
 menuAction:FireServer("MenuReady")
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="44">
+        <Item class="ModuleScript" referent="47">
           <Properties>
             <string name="Name">Ambient</string>
             <string name="Source"><![CDATA[--!strict
@@ -8085,7 +9358,7 @@ return Ambient
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="45">
+        <Item class="ModuleScript" referent="48">
           <Properties>
             <string name="Name">Audio</string>
             <string name="Source"><![CDATA[--!strict
@@ -8118,6 +9391,36 @@ local function make(name: string): Sound?
 	sound.PlaybackSpeed = def.Speed or 1
 	sound.Parent = folder
 	return sound
+end
+
+-- A one-off sound out in the world at `position`, fading with distance (animals, mostly).
+function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?)
+	local sound = make(name)
+	if not sound then
+		return
+	end
+	local holder = Instance.new("Attachment")
+	holder.Name = name
+	holder.Position = position
+	holder.Parent = workspace.Terrain
+	sound.Parent = holder
+	sound.Looped = false
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.RollOffMinDistance = 10
+	sound.RollOffMaxDistance = 150
+	if volumeScale then
+		sound.Volume *= volumeScale
+	end
+	sound.PlaybackSpeed *= pitch or 1
+	sound:Play()
+	sound.Ended:Once(function()
+		holder:Destroy()
+	end)
+	task.delay(30, function()
+		if holder.Parent then
+			holder:Destroy()
+		end
+	end)
 end
 
 function Audio.Play(name: string, volumeScale: number?)
@@ -8177,7 +9480,7 @@ return Audio
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="46">
+        <Item class="ModuleScript" referent="49">
           <Properties>
             <string name="Name">CameraController</string>
             <string name="Source"><![CDATA[--!strict
@@ -8413,7 +9716,7 @@ return CameraController
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="47">
+        <Item class="ModuleScript" referent="50">
           <Properties>
             <string name="Name">Effects</string>
             <string name="Source"><![CDATA[--!strict
@@ -8564,7 +9867,7 @@ return Effects
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="48">
+        <Item class="ModuleScript" referent="51">
           <Properties>
             <string name="Name">InputState</string>
             <string name="Source"><![CDATA[--!strict
@@ -8593,7 +9896,7 @@ return InputState
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="49">
+        <Item class="ModuleScript" referent="52">
           <Properties>
             <string name="Name">Interactor</string>
             <string name="Source"><![CDATA[--!strict
@@ -8697,7 +10000,734 @@ return Interactor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="50">
+        <Item class="ModuleScript" referent="53">
+          <Properties>
+            <string name="Name">Livestock</string>
+            <string name="Source"><![CDATA[--!strict
+-- Brings the farm animals to life. The server builds each animal once (server Map/Livestock)
+-- and never moves it; this client animates its own copy, so nothing is sent every frame.
+--
+-- Each animal wanders its pen: it grazes with its head down, looks up and about, walks
+-- somewhere else, keeps near the rest of its herd and steps out of your way. Close by, it turns
+-- its head to watch you. When the stalker comes near it bolts for the far side of the pen (a
+-- stalled animal stamps and throws its head), and when the story points them all at something
+-- (workspace.FarmStare) every animal on the farm stops and stares at it.
+--
+-- Story hooks, all workspace attributes:
+--   FarmMood  "Day" (wandering) or "Night" (herds walk to their sheds and settle)
+--   FarmStare Vector3 to make every animal nearby stop and look at it; unset to release them
+--   HensIn    true sends the hens in the run up the ramp into the coop; false lets them out
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Audio = require(script.Parent.Audio)
+
+local Livestock = {}
+
+-- Past this distance from the camera the animals hold still: nobody can see them in the dark.
+local MAX_DISTANCE = 250
+local FLEE_RADIUS = 24
+local WATCH_RADIUS = 16
+local STARE_RADIUS = 150
+
+type Species = {
+	Stride: number, -- studs per full leg cycle
+	Swing: number, -- leg swing, radians
+	Radius: number, -- how much room the body takes, for keeping apart and out of obstacles
+	Graze: number, -- head pitch when feeding
+	Turn: number, -- radians per second when walking
+	Sound: string,
+	SoundEvery: { Min: number, Max: number }, -- seconds between calls
+	Legs: { [string]: number }, -- gait phase offset of each leg joint
+}
+
+local QUAD = { LegFL = 0, LegBR = 0, LegFR = math.pi, LegBL = math.pi }
+
+local SPECIES: { [string]: Species } = {
+	Cow = { Stride = 2.8, Swing = 0.32, Radius = 2.0, Graze = -1.22, Turn = 1.2, Sound = "Moo", SoundEvery = { Min = 30, Max = 80 }, Legs = QUAD },
+	Horse = { Stride = 3.2, Swing = 0.34, Radius = 2.0, Graze = -0.55, Turn = 1.3, Sound = "Whinny", SoundEvery = { Min = 40, Max = 90 }, Legs = QUAD },
+	Pig = { Stride = 1.4, Swing = 0.42, Radius = 1.3, Graze = -0.68, Turn = 1.8, Sound = "PigGrunt", SoundEvery = { Min = 12, Max = 35 }, Legs = QUAD },
+	Sheep = { Stride = 1.6, Swing = 0.4, Radius = 1.2, Graze = -1.36, Turn = 2.0, Sound = "Bleat", SoundEvery = { Min = 20, Max = 60 }, Legs = QUAD },
+	Hen = { Stride = 0.55, Swing = 0.55, Radius = 0.45, Graze = -1.75, Turn = 5.0, Sound = "Cluck", SoundEvery = { Min = 8, Max = 25 }, Legs = { LegL = 0, LegR = math.pi } },
+}
+
+type Joint = { Part: BasePart, Rest: CFrame }
+
+type Animal = {
+	Model: Model,
+	Root: BasePart,
+	Kind: Species,
+	Species: string,
+	Scale: number,
+	Joints: { [string]: Joint },
+	BodyRest: CFrame,
+	Rng: Random,
+	Seed: number,
+	-- where it is
+	Pos: Vector2,
+	Y: number,
+	Yaw: number,
+	Ground: number,
+	-- where it may go
+	PenMin: Vector2?,
+	PenMax: Vector2?,
+	Avoid: { Vector3 },
+	Shelter: Vector2?,
+	ShelterDoor: Vector2?,
+	Stabled: boolean,
+	Flock: boolean,
+	PopDoor: Vector3?,
+	InsideMin: Vector2?,
+	InsideMax: Vector2?,
+	InsideGround: number,
+	Inside: boolean,
+	OutMin: Vector2?,
+	OutMax: Vector2?,
+	-- what it's doing
+	State: string,
+	Timer: number,
+	Route: { Vector2 },
+	Speed: number, -- its walking pace
+	Pace: number, -- how fast it's going right now
+	Hurry: number, -- pace it's aiming for, as a multiple of Speed
+	Gait: number,
+	HeadPitch: number,
+	HeadYaw: number,
+	BodyPitch: number,
+	Peck: number,
+	NextPeck: number,
+	Panic: number,
+	NextSound: number,
+	Settled: boolean,
+}
+
+local animals: { [Model]: Animal } = {}
+local herds: { [string]: { Animal } } = {}
+
+local function attr<T>(model: Model, name: string, default: T): T
+	local v = model:GetAttribute(name)
+	if v == nil then
+		return default
+	end
+	return v :: any
+end
+
+local function yawOf(cf: CFrame): number
+	local look = cf.LookVector
+	return math.atan2(-look.X, -look.Z)
+end
+
+local function yawToward(d: Vector2): number
+	return math.atan2(-d.X, -d.Y)
+end
+
+local function wrap(a: number): number
+	return (a + math.pi) % (math.pi * 2) - math.pi
+end
+
+local function approach(current: number, goal: number, rate: number, dt: number): number
+	return current + (goal - current) * math.min(1, rate * dt)
+end
+
+local function parseAvoid(text: string): { Vector3 }
+	local list = {}
+	for entry in string.gmatch(text, "[^;]+") do
+		local x, z, r = string.match(entry, "([%-%d%.]+),([%-%d%.]+),([%-%d%.]+)")
+		if x and z and r then
+			table.insert(list, Vector3.new(tonumber(x) or 0, tonumber(z) or 0, tonumber(r) or 0))
+		end
+	end
+	return list
+end
+
+local function penKey(a: Animal): string
+	return if a.PenMin then string.format("%s@%.1f,%.1f", a.Species, a.PenMin.X, a.PenMin.Y) else a.Model.Name
+end
+
+local function track(inst: Instance)
+	if not inst:IsA("Model") or animals[inst] then
+		return
+	end
+	local model = inst :: Model
+	local root = model.PrimaryPart or model:FindFirstChild("Root")
+	if not root or not root:IsA("BasePart") then
+		return
+	end
+	local species = attr(model, "Species", "Cow")
+	local kind = SPECIES[species]
+	if not kind then
+		return
+	end
+	local rootCF = root.CFrame
+	local joints: { [string]: Joint } = {}
+	for _, child in model:GetChildren() do
+		if child:IsA("BasePart") and child ~= root then
+			joints[child.Name] = { Part = child, Rest = rootCF:ToObjectSpace(child.CFrame) }
+		end
+	end
+	local seed = math.abs(math.floor(rootCF.X * 13 + rootCF.Z * 7)) % 1000
+	local rng = Random.new(seed)
+	local a: Animal = {
+		Model = model,
+		Root = root,
+		Kind = kind,
+		Species = species,
+		Scale = attr(model, "Scale", 1),
+		Joints = joints,
+		BodyRest = if joints.Body then joints.Body.Rest else CFrame.new(),
+		Rng = rng,
+		Seed = seed,
+		Pos = Vector2.new(rootCF.X, rootCF.Z),
+		Y = rootCF.Y,
+		Yaw = yawOf(rootCF),
+		Ground = attr(model, "Ground", rootCF.Y),
+		PenMin = model:GetAttribute("PenMin") :: Vector2?,
+		PenMax = model:GetAttribute("PenMax") :: Vector2?,
+		Avoid = parseAvoid(attr(model, "Avoid", "")),
+		Shelter = model:GetAttribute("Shelter") :: Vector2?,
+		ShelterDoor = model:GetAttribute("ShelterDoor") :: Vector2?,
+		Stabled = attr(model, "Stabled", false),
+		Flock = attr(model, "Flock", false),
+		PopDoor = model:GetAttribute("PopDoor") :: Vector3?,
+		InsideMin = model:GetAttribute("InsideMin") :: Vector2?,
+		InsideMax = model:GetAttribute("InsideMax") :: Vector2?,
+		InsideGround = attr(model, "InsideGround", 0.5),
+		Inside = false,
+		OutMin = model:GetAttribute("PenMin") :: Vector2?,
+		OutMax = model:GetAttribute("PenMax") :: Vector2?,
+		State = "Graze",
+		Timer = rng:NextNumber(1, 8),
+		Route = {},
+		Speed = attr(model, "Speed", 2),
+		Pace = 0,
+		Hurry = 0,
+		Gait = rng:NextNumber(0, math.pi * 2),
+		HeadPitch = 0,
+		HeadYaw = 0,
+		BodyPitch = 0,
+		Peck = 0,
+		NextPeck = rng:NextNumber(0.3, 1.5),
+		Panic = 0,
+		NextSound = rng:NextNumber(kind.SoundEvery.Min * 0.3, kind.SoundEvery.Max),
+		Settled = false,
+	}
+	animals[model] = a
+	local key = penKey(a)
+	herds[key] = herds[key] or {}
+	table.insert(herds[key], a)
+	model.Destroying:Connect(function()
+		animals[model] = nil
+		local list = herds[key]
+		if list then
+			local i = table.find(list, a)
+			if i then
+				table.remove(list, i)
+			end
+		end
+	end)
+end
+
+-- Getting about ----------------------------------------------------------------------------------
+
+local function inPen(a: Animal, p: Vector2): Vector2
+	-- (Hens going up the ramp are leaving the run.)
+	if not a.PenMin or not a.PenMax or a.State == "Enter" then
+		return p
+	end
+	return Vector2.new(math.clamp(p.X, a.PenMin.X, a.PenMax.X), math.clamp(p.Y, a.PenMin.Y, a.PenMax.Y))
+end
+
+-- Does the straight walk from `from` to `to` stay clear of every obstacle?
+local function clearPath(a: Animal, from: Vector2, to: Vector2): boolean
+	local seg = to - from
+	local len2 = seg:Dot(seg)
+	for _, c in a.Avoid do
+		local centre = Vector2.new(c.X, c.Y)
+		local t = if len2 > 0 then math.clamp((centre - from):Dot(seg) / len2, 0, 1) else 0
+		local closest = from + seg * t
+		if (closest - centre).Magnitude < c.Z + a.Kind.Radius * a.Scale * 0.6 then
+			return false
+		end
+	end
+	return true
+end
+
+-- A spot to walk to: somewhere around `near` (or anywhere in the pen), reachable in a line.
+local function pickSpot(a: Animal, near: Vector2?, radius: number): Vector2?
+	if not a.PenMin or not a.PenMax then
+		return nil
+	end
+	for _ = 1, 10 do
+		local p
+		if near then
+			local angle = a.Rng:NextNumber(0, math.pi * 2)
+			p = near + Vector2.new(math.cos(angle), math.sin(angle)) * a.Rng:NextNumber(radius * 0.3, radius)
+		else
+			p = Vector2.new(a.Rng:NextNumber(a.PenMin.X, a.PenMax.X), a.Rng:NextNumber(a.PenMin.Y, a.PenMax.Y))
+		end
+		p = inPen(a, p)
+		if (p - a.Pos).Magnitude > 1 and clearPath(a, a.Pos, p) then
+			return p
+		end
+	end
+	return nil
+end
+
+local function walkTo(a: Animal, route: { Vector2 }, hurry: number, state: string?)
+	a.Route = route
+	a.Hurry = hurry
+	a.State = state or "Walk"
+	a.Settled = false
+end
+
+local function rest(a: Animal)
+	a.Route = {}
+	a.Hurry = 0
+	local r = a.Rng:NextNumber()
+	if a.Species == "Hen" then
+		a.State = if r < 0.75 then "Graze" else "Idle"
+		a.Timer = a.Rng:NextNumber(1.5, 5)
+	else
+		a.State = if r < 0.6 then "Graze" else "Idle"
+		a.Timer = if a.State == "Graze" then a.Rng:NextNumber(5, 14) else a.Rng:NextNumber(2, 7)
+	end
+end
+
+-- Next thing to do once it's finished grazing or looking about.
+local function wander(a: Animal)
+	if a.Stabled then
+		rest(a)
+		return
+	end
+	local chance = if a.Species == "Hen" then 0.6 else 0.4
+	if a.Rng:NextNumber() > chance then
+		rest(a)
+		return
+	end
+	local spot
+	-- Most of the time, drift toward one of the herd rather than anywhere at all.
+	local herd = herds[penKey(a)]
+	if herd and #herd > 1 and a.Rng:NextNumber() < 0.55 then
+		local mate = herd[a.Rng:NextInteger(1, #herd)]
+		if mate ~= a then
+			spot = pickSpot(a, mate.Pos, a.Kind.Radius * a.Scale * 4)
+		end
+	end
+	spot = spot or pickSpot(a, if a.Species == "Hen" then a.Pos else nil, if a.Species == "Hen" then 3 else 0)
+	if spot then
+		walkTo(a, { spot }, 1)
+	else
+		rest(a)
+	end
+end
+
+-- The spot in the pen furthest from `threat`, roughly: a run of 10-18 studs straight away,
+-- swung left or right if the fence is in the way.
+local function fleeFrom(a: Animal, threat: Vector2)
+	local away = a.Pos - threat
+	if away.Magnitude < 0.1 then
+		away = Vector2.new(1, 0)
+	end
+	away = away.Unit
+	local best, bestScore = nil :: Vector2?, -math.huge
+	for _, turn in { 0, 0.7, -0.7, 1.4, -1.4 } do
+		local c, s = math.cos(turn), math.sin(turn)
+		local dir = Vector2.new(away.X * c - away.Y * s, away.X * s + away.Y * c)
+		local p = inPen(a, a.Pos + dir * a.Rng:NextNumber(10, 18) * math.max(a.Scale, 0.5))
+		local score = (p - threat).Magnitude - (if clearPath(a, a.Pos, p) then 0 else 6)
+		if score > bestScore then
+			best, bestScore = p, score
+		end
+	end
+	if best then
+		walkTo(a, { best }, if a.Species == "Hen" then 3.2 else 2.8, "Flee")
+	end
+end
+
+local function sound(a: Animal, volume: number?, pitch: number?)
+	Audio.PlayAt(a.Kind.Sound, Vector3.new(a.Pos.X, a.Y + 2 * a.Scale, a.Pos.Y), volume, pitch)
+end
+
+-- Deciding ---------------------------------------------------------------------------------------
+
+type World = {
+	Camera: Vector3,
+	Player: Vector3?,
+	Stalker: Vector3?,
+	Mood: string,
+	Stare: Vector3?,
+	HensIn: boolean,
+}
+
+local function stalkerPosition(): Vector3?
+	for _, inst in CollectionService:GetTagged("Stalker") do
+		if inst:IsA("Model") and inst.Parent then
+			local root = inst.PrimaryPart or inst:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") then
+				return root.Position
+			end
+		end
+	end
+	return nil
+end
+
+local function think(a: Animal, w: World, dt: number)
+	local here = Vector3.new(a.Pos.X, a.Y, a.Pos.Y)
+	a.Panic = math.max(0, a.Panic - dt)
+	a.NextSound -= dt
+
+	-- The stalker coming near beats everything else.
+	local radius = FLEE_RADIUS * (if a.Species == "Hen" then 0.6 else 1)
+	local threat = if w.Stalker then (w.Stalker - here).Magnitude else math.huge
+	if w.Stalker and threat < radius and math.abs(w.Stalker.Y - here.Y) < 8 then
+		-- Run when he first comes near, and again if he follows it.
+		if a.Panic <= 0 or (#a.Route == 0 and threat < radius * 0.6) then
+			if a.Panic <= 0 and (a.NextSound < a.Kind.SoundEvery.Min * 0.5 or a.Rng:NextNumber() < 0.7) then
+				sound(a, 1.2, a.Rng:NextNumber(1.05, 1.2))
+				a.NextSound = a.Kind.SoundEvery.Min
+			end
+			if not a.Stabled then
+				fleeFrom(a, Vector2.new(w.Stalker.X, w.Stalker.Z))
+			else
+				a.State = "Spook"
+			end
+		end
+		a.Panic = 4
+		return
+	end
+	if a.Panic > 0 then
+		return -- still running (or still stamping)
+	end
+
+	-- Hens going in for the night, or let back out.
+	if a.Flock and a.PopDoor and a.InsideMin and a.InsideMax then
+		if w.HensIn and not a.Inside and a.State ~= "Enter" then
+			walkTo(a, { Vector2.new(a.PopDoor.X, a.PopDoor.Z), Vector2.new(a.PopDoor.X - 2, a.PopDoor.Z) }, 1.6, "Enter")
+			return
+		elseif not w.HensIn and a.Inside then
+			a.Inside = false
+			a.PenMin, a.PenMax = a.OutMin, a.OutMax
+			a.Pos = Vector2.new(a.PopDoor.X - 1.6, a.PopDoor.Z)
+			a.Ground = attr(a.Model, "Ground", 0)
+			a.Yaw = math.pi * 1.5
+			walkTo(a, { Vector2.new(a.PopDoor.X + 1.5, a.PopDoor.Z) }, 1.2)
+			return
+		end
+		if a.State == "Enter" then
+			return
+		end
+	end
+
+	-- Everything stops to look at the same thing.
+	if w.Stare and (w.Stare - here).Magnitude < STARE_RADIUS then
+		if a.State ~= "Stare" then
+			a.State = "Stare"
+			a.Route = {}
+			a.Hurry = 0
+		end
+		return
+	elseif a.State == "Stare" then
+		rest(a)
+	end
+
+	-- At night the herds go to their sheds and stay there.
+	if w.Mood == "Night" and a.Shelter and not a.Settled and a.State ~= "Home" then
+		local jitter = Vector2.new(a.Rng:NextNumber(-2.5, 2.5), a.Rng:NextNumber(-2.5, 2.5)) * a.Scale
+		walkTo(a, { a.ShelterDoor or a.Shelter, a.Shelter + jitter }, 1, "Home")
+		return
+	elseif w.Mood ~= "Night" and a.Settled then
+		a.Settled = false
+		wander(a)
+	end
+
+	-- Step out of the player's way.
+	if w.Player and not a.Stabled and a.State ~= "Home" then
+		local d = Vector2.new(w.Player.X, w.Player.Z) - a.Pos
+		if d.Magnitude < a.Kind.Radius * a.Scale + 2.5 and math.abs(w.Player.Y - here.Y) < 6 and a.State ~= "Shy" then
+			local spot = inPen(a, a.Pos - d.Unit * (3 + a.Kind.Radius * a.Scale))
+			walkTo(a, { spot }, 1.5, "Shy")
+			return
+		end
+	end
+
+	-- Moo now and then.
+	if a.NextSound <= 0 then
+		a.NextSound = a.Rng:NextNumber(a.Kind.SoundEvery.Min, a.Kind.SoundEvery.Max) * (if w.Mood == "Night" then 1.8 else 1)
+		if (w.Camera - here).Magnitude < 90 then
+			sound(a, 0.8, a.Rng:NextNumber(0.9, 1.1))
+		end
+	end
+
+	if #a.Route == 0 and a.State ~= "Rest" then
+		a.Timer -= dt * (if w.Mood == "Night" then 0.5 else 1)
+		if a.Timer <= 0 then
+			if a.Settled then
+				a.State = "Rest"
+			else
+				wander(a)
+			end
+		end
+	end
+end
+
+-- Moving ----------------------------------------------------------------------------------------
+
+local function arrive(a: Animal)
+	if a.State == "Enter" and a.InsideMin and a.InsideMax then
+		-- Up the ramp and through the pop door.
+		a.Inside = true
+		a.PenMin, a.PenMax = a.InsideMin, a.InsideMax
+		a.Ground = a.InsideGround
+		a.Pos = Vector2.new(a.Rng:NextNumber(a.InsideMin.X, a.InsideMax.X), a.Rng:NextNumber(a.InsideMin.Y, a.InsideMax.Y))
+		rest(a)
+	elseif a.State == "Home" then
+		a.Settled = true
+		a.State = "Rest"
+		a.Hurry = 0
+	elseif a.State == "Flee" or a.State == "Shy" then
+		a.State = "Idle"
+		a.Timer = a.Rng:NextNumber(3, 6)
+		a.Hurry = 0
+		a.Settled = false -- back to the shed, if it's night
+	else
+		rest(a)
+	end
+end
+
+local function move(a: Animal, dt: number)
+	local target = a.Route[1]
+	if target then
+		local d = target - a.Pos
+		if d.Magnitude < 0.5 * math.max(a.Scale, 0.6) then
+			table.remove(a.Route, 1)
+			if #a.Route == 0 then
+				arrive(a)
+			end
+		else
+			local want = yawToward(d)
+			local diff = wrap(want - a.Yaw)
+			local turn = a.Kind.Turn * (if a.Hurry > 1.5 then 2 else 1)
+			a.Yaw = wrap(a.Yaw + math.clamp(diff, -turn * dt, turn * dt))
+			-- Slow down to turn: a cow doesn't walk sideways.
+			local facing = math.max(0, math.cos(diff))
+			local pace = a.Speed * a.Hurry * facing * facing
+			a.Pace = approach(a.Pace, pace, 3, dt)
+		end
+	else
+		a.Pace = approach(a.Pace, 0, 4, dt)
+	end
+
+	if a.Pace > 0.01 then
+		local forward = Vector2.new(-math.sin(a.Yaw), -math.cos(a.Yaw))
+		a.Pos += forward * a.Pace * dt
+	end
+
+	-- Keep out of obstacles and apart from the others in the pen.
+	local r = a.Kind.Radius * a.Scale
+	for _, c in a.Avoid do
+		local centre = Vector2.new(c.X, c.Y)
+		local off = a.Pos - centre
+		local need = c.Z + r * 0.6
+		if off.Magnitude < need and off.Magnitude > 0.001 then
+			a.Pos = centre + off.Unit * need
+		end
+	end
+	local herd = herds[penKey(a)]
+	if herd then
+		for _, other in herd do
+			if other ~= a and other.Inside == a.Inside then
+				local off = a.Pos - other.Pos
+				local need = (r + other.Kind.Radius * other.Scale) * 0.75
+				local dist = off.Magnitude
+				if dist < need and dist > 0.001 then
+					a.Pos += off.Unit * math.min(need - dist, 2 * dt)
+				end
+			end
+		end
+	end
+	a.Pos = inPen(a, a.Pos)
+
+	-- Hens walk up the ramp to the pop door.
+	local y = a.Ground
+	if a.State == "Enter" and a.PopDoor and a.Pos.X < a.PopDoor.X then
+		y = a.Ground + math.clamp((a.PopDoor.X - a.Pos.X) / 1.9, 0, 1) * 0.95
+	end
+	a.Y = y
+end
+
+-- Posing ----------------------------------------------------------------------------------------
+
+local function headGoal(a: Animal, w: World, t: number): (number, number)
+	local look: Vector3? = nil
+	local pitch, yaw = 0, 0
+	local state = a.State
+	if state == "Stare" then
+		look = w.Stare
+	elseif state == "Spook" and a.Panic > 0 then
+		pitch = 0.35 + math.sin(t * 9 + a.Seed) * 0.3
+		yaw = math.sin(t * 5.3 + a.Seed) * 0.4
+		return pitch, yaw
+	elseif state == "Graze" and #a.Route == 0 then
+		pitch = a.Kind.Graze
+		yaw = math.sin(t * 0.4 + a.Seed) * 0.2
+	elseif state == "Rest" then
+		pitch = -0.25 + math.sin(t * 0.3 + a.Seed) * 0.05
+		yaw = math.sin(t * 0.17 + a.Seed) * 0.3
+	elseif state == "Idle" then
+		pitch = 0.05 + math.sin(t * 0.5 + a.Seed) * 0.08
+		yaw = math.sin(t * 0.33 + a.Seed) * 0.6
+	elseif state == "Flee" then
+		pitch = 0.2
+	end
+	-- Close by, it watches you instead.
+	if not look and w.Player and state ~= "Flee" and state ~= "Graze" then
+		local d = (w.Player - Vector3.new(a.Pos.X, a.Y, a.Pos.Y)).Magnitude
+		if d < WATCH_RADIUS * math.max(a.Scale, 0.6) then
+			look = w.Player
+		end
+	end
+	if look then
+		local head = a.Joints.Head
+		if head then
+			local origin = CFrame.new(a.Pos.X, a.Y, a.Pos.Y) * CFrame.Angles(0, a.Yaw, 0) * head.Rest
+			local rel = origin:PointToObjectSpace(look)
+			yaw = math.clamp(math.atan2(-rel.X, -rel.Z), -1.1, 1.1)
+			pitch = math.clamp(math.atan2(rel.Y, math.sqrt(rel.X * rel.X + rel.Z * rel.Z)), -0.6, 0.5)
+		end
+	end
+	return pitch, yaw
+end
+
+local function pose(a: Animal, w: World, dt: number, t: number)
+	local kind = a.Kind
+	local s = a.Scale
+	local moving = a.Pace / math.max(a.Speed, 0.1)
+	a.Gait = (a.Gait + dt * a.Pace / (kind.Stride * s) * math.pi * 2) % (math.pi * 2)
+
+	-- Turning to face what it's staring at.
+	if a.State == "Stare" and w.Stare and not a.Stabled then
+		local want = yawToward(Vector2.new(w.Stare.X, w.Stare.Z) - a.Pos)
+		a.Yaw = wrap(a.Yaw + math.clamp(wrap(want - a.Yaw), -0.6 * dt, 0.6 * dt))
+	end
+
+	local rootCF = CFrame.new(a.Pos.X, a.Y, a.Pos.Y) * CFrame.Angles(0, a.Yaw, 0)
+	local breathe = math.sin(t * 1.5 + a.Seed) * 0.012 * s
+	local bob = math.abs(math.sin(a.Gait)) * 0.07 * s * math.min(moving, 2)
+	local roll = math.sin(a.Gait) * 0.025 * math.min(moving, 2)
+	local bodyPitch = 0
+	if a.State == "Spook" and a.Panic > 0 then
+		roll += math.sin(t * 14) * 0.04
+		bodyPitch = math.max(0, math.sin(t * 3.1 + a.Seed)) * 0.12
+	end
+
+	-- Hens tip forward to peck.
+	if a.Species == "Hen" and a.State == "Graze" and #a.Route == 0 then
+		a.NextPeck -= dt
+		if a.NextPeck <= 0 then
+			a.Peck = 1
+			a.NextPeck = a.Rng:NextNumber(0.35, 1.4)
+		end
+	end
+	a.Peck = math.max(0, a.Peck - dt * 4)
+	local peck = math.sin(a.Peck * math.pi)
+	if a.Species == "Hen" then
+		bodyPitch -= peck * 0.45
+	end
+	a.BodyPitch = approach(a.BodyPitch, bodyPitch, 10, dt)
+
+	local bodyRot = CFrame.Angles(a.BodyPitch, 0, roll)
+	local body = rootCF * CFrame.new(0, bob + breathe, 0) * a.BodyRest * bodyRot * a.BodyRest:Inverse()
+
+	local pitchGoal, yawGoal = headGoal(a, w, t)
+	if a.Species == "Hen" then
+		pitchGoal = if a.State == "Graze" and #a.Route == 0 then peck * kind.Graze else pitchGoal + math.sin(a.Gait * 2) * 0.15 * math.min(moving, 1)
+	elseif a.State == "Graze" and #a.Route == 0 then
+		pitchGoal += math.sin(t * 4.5 + a.Seed) * 0.04 -- chewing
+	elseif moving > 0.1 then
+		pitchGoal += math.sin(a.Gait * 2) * 0.05
+	end
+	local rate = if a.Species == "Hen" then 14 else 2.2
+	a.HeadPitch = approach(a.HeadPitch, pitchGoal, rate, dt)
+	a.HeadYaw = approach(a.HeadYaw, yawGoal, if a.Species == "Hen" then 8 else 1.8, dt)
+
+	a.Root.CFrame = rootCF
+	for name, j in a.Joints do
+		local cf
+		if name == "Body" then
+			cf = rootCF * CFrame.new(0, bob + breathe, 0) * j.Rest * bodyRot
+		elseif name == "Head" then
+			cf = body * j.Rest * CFrame.Angles(0, a.HeadYaw, 0) * CFrame.Angles(a.HeadPitch, 0, 0)
+		elseif name == "Tail" then
+			local swish = if a.Species == "Pig" then math.sin(t * 7 + a.Seed) * 0.35 elseif a.Species == "Hen" then 0 else math.sin(t * 1.9 + a.Seed) * 0.28 + math.sin(t * 5.1) * 0.05
+			if a.Panic > 0 then
+				swish *= 2.2
+			end
+			cf = body * j.Rest * CFrame.Angles(0, 0, swish)
+		else
+			local offset = kind.Legs[name]
+			if offset then
+				local swing = math.sin(a.Gait + offset) * kind.Swing * math.min(moving, 1.6)
+				if a.State == "Spook" and a.Panic > 0 and (name == "LegFL" or name == "LegFR") then
+					swing += math.max(0, math.sin(t * 6 + offset)) * 0.35 -- stamping
+				end
+				cf = rootCF * j.Rest * CFrame.Angles(swing, 0, 0)
+			else
+				cf = body * j.Rest
+			end
+		end
+		j.Part.CFrame = cf
+	end
+end
+
+-- Loop ------------------------------------------------------------------------------------------
+
+local started = false
+
+function Livestock.Start()
+	if started then
+		return
+	end
+	started = true
+	for _, inst in CollectionService:GetTagged("Livestock") do
+		track(inst)
+	end
+	CollectionService:GetInstanceAddedSignal("Livestock"):Connect(track)
+
+	local clock = 0
+	RunService.RenderStepped:Connect(function(dt)
+		dt = math.min(dt, 0.1)
+		clock += dt
+		local camera = workspace.CurrentCamera
+		if not camera then
+			return
+		end
+		local character = Players.LocalPlayer.Character
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		local world: World = {
+			Camera = camera.CFrame.Position,
+			Player = if hrp and hrp:IsA("BasePart") then hrp.Position else nil,
+			Stalker = stalkerPosition(),
+			Mood = workspace:GetAttribute("FarmMood") or "Day",
+			Stare = workspace:GetAttribute("FarmStare") :: Vector3?,
+			HensIn = workspace:GetAttribute("HensIn") == true,
+		}
+		for _, a in animals do
+			if (Vector3.new(a.Pos.X, a.Y, a.Pos.Y) - world.Camera).Magnitude <= MAX_DISTANCE then
+				think(a, world, dt)
+				move(a, dt)
+				pose(a, world, dt, clock)
+			end
+		end
+	end)
+end
+
+return Livestock
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="54">
           <Properties>
             <string name="Name">Movement</string>
             <string name="Source"><![CDATA[--!strict
@@ -8797,7 +10827,7 @@ return Movement
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="51">
+        <Item class="ModuleScript" referent="55">
           <Properties>
             <string name="Name">PassesClient</string>
             <string name="Source"><![CDATA[--!strict
@@ -8961,7 +10991,7 @@ return PassesClient
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="52">
+        <Item class="ModuleScript" referent="56">
           <Properties>
             <string name="Name">TouchControls</string>
             <string name="Source"><![CDATA[--!strict
@@ -9093,11 +11123,11 @@ return TouchControls
 ]]></string>
           </Properties>
         </Item>
-        <Item class="Folder" referent="53">
+        <Item class="Folder" referent="57">
           <Properties>
             <string name="Name">UI</string>
           </Properties>
-          <Item class="ModuleScript" referent="54">
+          <Item class="ModuleScript" referent="58">
             <Properties>
               <string name="Name">Hud</string>
               <string name="Source"><![CDATA[--!strict
@@ -9432,7 +11462,7 @@ return Hud
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="55">
+          <Item class="ModuleScript" referent="59">
             <Properties>
               <string name="Name">Kit</string>
               <string name="Source"><![CDATA[--!strict
@@ -9522,7 +11552,7 @@ return Kit
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="56">
+          <Item class="ModuleScript" referent="60">
             <Properties>
               <string name="Name">Phone</string>
               <string name="Source"><![CDATA[--!strict
@@ -9720,7 +11750,7 @@ return Phone
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="57">
+          <Item class="ModuleScript" referent="61">
             <Properties>
               <string name="Name">Screens</string>
               <string name="Source"><![CDATA[--!strict
@@ -10548,7 +12578,7 @@ return Screens
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="58">
+        <Item class="ModuleScript" referent="62">
           <Properties>
             <string name="Name">ViewModel</string>
             <string name="Source"><![CDATA[--!strict
@@ -10756,7 +12786,7 @@ return ViewModel
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="59">
+  <Item class="Workspace" referent="63">
     <Properties>
       <string name="Name">Workspace</string>
       <bool name="NeedsPivotMigration">false</bool>

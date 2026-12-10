@@ -321,9 +321,9 @@ return function(S: Session, entry: string): string
 		man:Despawn()
 	end)
 	task.wait(12)
-	Audio.Play("TruckIdle", R.GrandpaTruck.Parts.Hood.Position)
+	Audio.Play("TruckIdle", R.WaltTruck.Parts.Hood.Position)
 	task.wait(2)
-	R.GrandpaTruck.Model.Parent = nil
+	R.WaltTruck.Model.Parent = nil
 	S:Think("An engine. Grandpa's truck.")
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)

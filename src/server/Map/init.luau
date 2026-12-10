@@ -9,6 +9,7 @@ local Terrain = require(script.Terrain)
 local Meshes = require(script.Meshes)
 local Nature = require(script.Nature)
 local Props = require(script.Props)
+local Farmyard = require(script.Farmyard)
 local Build = require(script.Build)
 local Doors = require(script.Parent.Doors)
 
@@ -55,6 +56,9 @@ local NODES: { [string]: Vector3 } = {
 	BackWest = Vector3.new(-42, 0, 28),
 	BarnDoor = Vector3.new(56, 0, 30),
 	BarnInside = Vector3.new(70, 0, 30),
+	BarnBack = Vector3.new(90, 0, 30),
+	BarnTack = Vector3.new(66, 0, 44),
+	BarnFeed = Vector3.new(92, 0, 44),
 	CoopFront = Vector3.new(38, 0, 39),
 }
 
@@ -94,6 +98,9 @@ local EDGES = {
 	{ "YardEast", "YardNE" },
 	{ "YardNE", "BarnDoor" },
 	{ "BarnDoor", "BarnInside" },
+	{ "BarnInside", "BarnBack" },
+	{ "BarnInside", "BarnTack" },
+	{ "BarnBack", "BarnFeed" },
 	{ "YardNE", "CoopFront" },
 	{ "YardNE", "YardN" },
 	{ "YardN", "GuestOut" },
@@ -134,6 +141,7 @@ local function buildScenery()
 	local scenery = Build.Folder("Scenery", nil)
 	Nature.Build(scenery)
 	Props.Build(scenery)
+	Farmyard.Build(scenery)
 	scenery.Parent = workspace
 end
 
@@ -167,7 +175,8 @@ function Map.Build(): { [string]: any }
 
 	refs.Graph = buildGraph()
 	refs.Spawns = {
-		Start = CFrame.lookAt(Vector3.new(-17, 3.2, -60), Vector3.new(-17, 3.2, -20)),
+		-- Beside the driver's door of the broken-down car, looking up the driveway.
+		Start = CFrame.lookAt(Vector3.new(3.5, 3.2, -159), Vector3.new(-12, 3.2, -120)),
 		Bed = CFrame.lookAt(Vector3.new(-17.5, 4.2, 14.5), Vector3.new(-17.5, 4.2, 4)),
 		Menu = CFrame.lookAt(Vector3.new(-48, 11, -88), Vector3.new(-6, 4, -12)),
 		Peephole = CFrame.lookAt(Vector3.new(-12, 6.2, -20.5), Vector3.new(-12, 5.2, -26)),
@@ -175,6 +184,7 @@ function Map.Build(): { [string]: any }
 		GrabPoint = CFrame.lookAt(Vector3.new(-12, 4, -17.5), Vector3.new(-12, 4, -24)),
 	}
 	refs.Doors = Doors.All
+	refs.Mailbox = Props.Mailbox
 	map.Parent = workspace
 	return refs
 end

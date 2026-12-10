@@ -224,6 +224,14 @@ local function paintFarm(terrain: Terrain)
 	strip(Vector3.new(58, 0, 2), Vector3.new(94, 0, -64), 6, M.Ground) -- tractor track
 	strip(Vector3.new(94, 0, -64), Vector3.new(94, 0, -140), 5, M.Ground) -- along the corn
 	patch(terrain, 56, 30, 6, M.Mud) -- churned up in front of the barn doors
+	-- Animal pens (Map/Farmyard): the sty is all trodden dirt with a wallow, and the sheep and
+	-- cattle have worn the grass away at their gates, troughs and sheds.
+	terrain:FillBlock(CFrame.new(113, -4, -11), Vector3.new(18, 8.2, 26), M.Ground)
+	patch(terrain, 110, -6, 5, M.Mud)
+	patch(terrain, 116, -1, 3, M.Mud)
+	for _, spot in { { -51, 13, 4 }, { -51, 22, 3 }, { -58, 14, 5 }, { -97, -86, 6 }, { -44, -84, 6 }, { -80, -84, 6 } } do
+		patch(terrain, spot[1], spot[2], spot[3], M.Ground)
+	end
 
 	-- County road with gravel shoulders.
 	terrain:FillBlock(CFrame.new(30, -4, Terrain.RoadZ), Vector3.new(900, 8.2, 18), M.Ground)

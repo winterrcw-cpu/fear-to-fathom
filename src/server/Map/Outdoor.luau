@@ -10,6 +10,7 @@ local Meshes = require(script.Parent.Meshes)
 local Vehicles = require(script.Parent.Vehicles)
 local Terrain = require(script.Parent.Terrain)
 local Doors = require(script.Parent.Parent.Doors)
+local BarnRooms = require(script.Parent.BarnRooms)
 
 local Outdoor = {}
 
@@ -143,6 +144,9 @@ local function buildPorch(outside: Instance, refs: { [string]: any })
 	railing(porch, Vector3.new(-21.6, 0, -26.3), Vector3.new(-21.6, 0, -20.9))
 	railing(porch, Vector3.new(-2.4, 0, -26.3), Vector3.new(-2.4, 0, -20.9))
 
+	-- A doorbell beside the front door, with a little lit button.
+	box(porch, "DoorbellPlate", Vector3.new(0.4, 0.6, 0.08), CFrame.new(-15.2, 4.6, -20.68), Color3.fromRGB(196, 160, 70), M.Metal, { CanQuery = false })
+	refs.Doorbell = box(porch, "Doorbell", Vector3.new(0.22, 0.22, 0.1), CFrame.new(-15.2, 4.6, -20.74), Color3.fromRGB(255, 220, 150), M.Neon, { CastShadow = false })
 	refs.Doormat = box(porch, "Doormat", Vector3.new(3.2, 0.12, 2), CFrame.new(-12, 1.06, -21.4), Color3.fromRGB(110, 84, 54), M.Fabric)
 	local porchLamp = box(porch, "PorchLight", Vector3.new(0.7, 1, 0.7), CFrame.new(-9, 7.6, -20.9), Color3.fromRGB(255, 226, 170), M.Neon, { CastShadow = false })
 	box(porch, "LampBracket", Vector3.new(0.3, 0.3, 0.4), CFrame.new(-9, 8.2, -20.75), Color3.fromRGB(40, 40, 40), M.Metal)
@@ -207,12 +211,19 @@ end
 -- Vehicles ----------------------------------------------------------------------------------------
 
 local function buildVehicles(outside: Instance, staging: Instance, refs: { [string]: any })
-	local car = Vehicles.Car("CaseyCar", outside, CFrame.lookAt(Vector3.new(-22, 0, -48), Vector3.new(-22, 0, 0)), Color3.fromRGB(122, 44, 40))
+	-- Casey's car, where it limped onto the shoulder of County Road 9 with a shredded front
+	-- tyre, sitting a little low on that corner. The opening cutscene drives it here.
+	local carCF = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0)) * CFrame.Angles(math.rad(0.8), 0, math.rad(-1.6))
+	local car = Vehicles.Car("CaseyCar", outside, carCF, Color3.fromRGB(122, 44, 40))
 	refs.CarTrunk = car.Parts.Trunk
 	refs.Car = car
+	-- The driver's eye, in the car's own space (front is -Z, the driver sits on the left).
+	refs.DriverSeat = CFrame.new(-1.3, 3.75, -0.3)
 
-	refs.GrandpaTruck = Vehicles.Truck("GrandpaTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
-	refs.StrangerTruck = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(4, 0, -161), Vector3.new(-40, 0, -161)), Color3.fromRGB(58, 52, 46), true)
+	-- The Wrens' pickup, parked by the house where they left it. It hasn't moved in a week.
+	refs.WaltTruck = Vehicles.Truck("WaltTruck", outside, CFrame.lookAt(Vector3.new(48, 0, -24), Vector3.new(48, 0, -60)), Color3.fromRGB(70, 92, 112))
+	-- His truck, which turns up at the end of the driveway in chapter 2.
+	refs.StrangerTruck = Vehicles.Truck("StrangerTruck", staging, CFrame.lookAt(Vector3.new(-13, 0, -160.6), Vector3.new(-60, 0, -160.6)), Color3.fromRGB(58, 52, 46), true)
 
 	local police = Vehicles.Car("PoliceCar", staging, CFrame.lookAt(Vector3.new(-10, 0, -44), Vector3.new(-12, 0, 0)), Color3.fromRGB(230, 230, 230), "Police")
 	local barBase = police.Parts.Roof.CFrame
@@ -328,32 +339,22 @@ local function buildBarn(outside: Instance, refs: { [string]: any })
 	refs.LoftLantern.Enabled = false
 	refs.LoftZone = { Min = Vector3.new(80, 9, 10), Max = Vector3.new(100, 20, 50) }
 
-	-- Ground floor: hay, stalls, workbench, generator.
-	local hay = Color3.fromRGB(186, 160, 90)
-	for _, p in { Vector3.new(66, 1.2, 46), Vector3.new(70.5, 1.2, 46), Vector3.new(66, 3.6, 46), Vector3.new(84, 1.2, 47), Vector3.new(64, 1.2, 14), Vector3.new(97, 1.2, 46), Vector3.new(97, 3.6, 46) } do
-		box(barn, "HayBale", Vector3.new(4, 2.4, 2.6), CFrame.new(p), hay, M.Grass)
-	end
-	for _, x in { 70, 78 } do
-		box(barn, "Stall", Vector3.new(0.5, 5, 8), CFrame.new(x, 2.5, 14.5), WOOD, M.WoodPlanks)
-	end
-	for _, y in { 2, 3.6 } do
-		box(barn, "StallRail", Vector3.new(7.6, 0.3, 0.3), CFrame.new(74, y, 18.5), WOOD, M.Wood)
-	end
-	for i, p in { Vector3.new(74, 0.7, 12.5), Vector3.new(75.9, 0.7, 12.7), Vector3.new(74.9, 1.7, 12.6) } do
-		box(barn, "FeedSack", Vector3.new(1.8, 1, 1.3), CFrame.new(p) * CFrame.Angles(0, i * 0.3, 0), Color3.fromRGB(196, 182, 150), M.Fabric)
-	end
+	-- Ground floor. The rooms, stalls and his trophy room are in BarnRooms; this is the
+	-- workbench on the east wall and the junk round it.
+	BarnRooms.Build(barn, refs)
 	box(barn, "Workbench", Vector3.new(2.6, 3, 8), CFrame.new(98.5, 1.5, 30), WOOD, M.Wood)
 	box(barn, "Vise", Vector3.new(0.6, 0.5, 0.8), CFrame.new(97.6, 3.25, 32.8), Color3.fromRGB(50, 60, 70), M.Metal)
 	box(barn, "Shelf", Vector3.new(1.2, 0.2, 8), CFrame.new(99.2, 6.4, 30), WOOD, M.Wood)
 	for i = 0, 4 do
 		Build.Cylinder({ Name = "Jar", Size = Vector3.new(0.5, 0.7, 0.5), Base = Vector3.new(99.2, 6.5, 27 + i * 1.4), Color = Color3.fromRGB(150, 140, 100), Material = M.Glass, Transparency = 0.3, Parent = barn })
 	end
-	refs.GasCan = box(barn, "GasCan", Vector3.new(0.7, 1.2, 1.1), CFrame.new(98.3, 3.6, 27), Color3.fromRGB(170, 30, 25))
-	for _, p in { Vector3.new(97.6, 0.2, 36.4), Vector3.new(97.4, 0.2, 38.6) } do
+	-- Where the gas can used to sit: a clean rectangle in the dust.
+	box(barn, "DustMark", Vector3.new(0.75, 0.02, 1.15), CFrame.new(98.3, 3.01, 27), Color3.fromRGB(150, 116, 80), M.Wood, { CanQuery = false, CanCollide = false })
+	for _, p in { Vector3.new(87, 0.2, 12.4), Vector3.new(87.2, 0.2, 14.8) } do
 		Build.Cylinder({ Name = "Drum", Size = Vector3.new(2, 3, 2), Base = p, Color = Color3.fromRGB(60, 80, 110), Material = M.CorrodedMetal, Parent = barn })
 	end
 	for i = 0, 2 do
-		Build.Cylinder({ Name = "OldTire", Size = Vector3.new(2.6, 0.85, 2.6), Base = Vector3.new(62.6, 0.2 + i * 0.85, 45.6), Color = Color3.fromRGB(28, 28, 28), Material = M.Rubber, Parent = barn })
+		Build.Cylinder({ Name = "OldTire", Size = Vector3.new(2.6, 0.85, 2.6), Base = Vector3.new(88.4, 0.2 + i * 0.85, 19.4), Color = Color3.fromRGB(28, 28, 28), Material = M.Rubber, Parent = barn })
 	end
 
 	-- Tools hanging on the south wall.
@@ -429,8 +430,14 @@ local function buildCoop(outside: Instance, refs: { [string]: any })
 	for i, x in { 36.6, 37.9, 39.2, 40.5 } do
 		hen(coop, CFrame.new(x, 2.52, 49) * CFrame.Angles(0, (i % 2) * 0.3 - 0.15, 0), colours[i], true)
 	end
-	hen(coop, CFrame.lookAt(Vector3.new(40.6, 0.5, 46.6), Vector3.new(37, 0.5, 46.8)), colours[2], false)
-	hen(coop, CFrame.lookAt(Vector3.new(36.2, 0.5, 46.4), Vector3.new(38, 0.5, 44)), colours[1], false)
+	-- The waterer (bone dry) and a hanging feeder. The hens on the floor and out in the run
+	-- walk about: they're in Map/Livestock.
+	refs.HenWater = Build.Cylinder({ Name = "HenWaterer", Size = Vector3.new(1.1, 1.2, 1.1), Base = Vector3.new(40.8, 0.5, 45.2), Color = Color3.fromRGB(150, 156, 156), Material = M.CorrodedMetal, Parent = coop })
+	Build.Cylinder({ Name = "WatererBase", Size = Vector3.new(1.6, 0.15, 1.6), Base = Vector3.new(40.8, 0.5, 45.2), Color = Color3.fromRGB(130, 136, 136), Material = M.CorrodedMetal, Parent = coop })
+	Build.Cylinder({ Name = "Feeder", Size = Vector3.new(1.0, 1.4, 1.0), Base = Vector3.new(38.2, 1.3, 46.2), Color = Color3.fromRGB(140, 146, 146), Material = M.Metal, Parent = coop })
+	Build.Rod(Vector3.new(38.2, 2.7, 46.2), Vector3.new(38.2, 6.2, 46.2), 0.05, look(coop, "FeederWire", Color3.fromRGB(90, 90, 90), M.Metal, { CanQuery = false, CanCollide = false }))
+	box(coop, "CoopStraw", Vector3.new(7.4, 0.06, 5.4), CFrame.new(38, 0.53, 47), Color3.fromRGB(196, 168, 98), M.Grass, { CanQuery = false, CanCollide = false, CastShadow = false })
+	box(coop, "EggBasket", Vector3.new(1.1, 0.5, 0.8), CFrame.new(35.2, 2.5, 45.0), Color3.fromRGB(150, 120, 80), M.Fabric, { CanQuery = false })
 
 	-- The chicken run on the east side: posts, a wire grid and a little ramp from the pop door.
 	local post = look(coop, "RunPost", WOOD, M.Wood, { CanQuery = false })
@@ -458,6 +465,85 @@ local function buildCoop(outside: Instance, refs: { [string]: any })
 	box(coop, "PopDoor", Vector3.new(0.06, 1.2, 1), CFrame.new(42.23, 1.3, 47), Color3.fromRGB(24, 20, 16), nil, { CanQuery = false })
 	Build.Strut(Vector3.new(42.3, 0.95, 47), Vector3.new(44.2, 0.05, 47), 1, 0.12, look(coop, "Ramp", WOOD, M.WoodPlanks, { CanQuery = false }))
 	Build.Cylinder({ Name = "FeedBucket", Size = Vector3.new(1, 1.1, 1), Base = Vector3.new(43.2, 0, 42.6), Color = Color3.fromRGB(110, 112, 110), Material = M.CorrodedMetal, Parent = coop })
+end
+
+-- Smokehouse ---------------------------------------------------------------------------------------
+
+-- A little board shed north of the house: hooks in the rafters, an old fire pit, salt, and a
+-- pile of clothes in the corner that don't belong to anybody who lives here.
+local function buildSmokehouse(outside: Instance, refs: { [string]: any })
+	local shed = Build.Folder("Smokehouse", outside)
+	local boards = Color3.fromRGB(86, 72, 62)
+	local stone = Color3.fromRGB(112, 108, 102)
+	box(shed, "SmokehouseFloor", Vector3.new(8, 0.3, 8), CFrame.new(23, 0.15, 42), Color3.fromRGB(64, 60, 56), M.Slate)
+	for _, f in { { 23, 37.8, 8.8, 0.6 }, { 23, 46.2, 8.8, 0.6 }, { 18.8, 42, 0.6, 8.8 }, { 27.2, 42, 0.6, 8.8 } } do
+		box(shed, "Footing", Vector3.new(f[3], 0.8, f[4]), CFrame.new(f[1], 0.2, f[2]), stone, M.Cobblestone)
+	end
+	local function wall(x1: number, z1: number, x2: number, z2: number, door: boolean?)
+		Build.Wall(x1, z1, x2, z2, {
+			Base = 0.3,
+			Height = 6.7,
+			Thickness = 0.4,
+			Color = boards,
+			Material = M.WoodPlanks,
+			Openings = if door then { { At = 4, Width = 3.2, Bottom = 0.3, Top = 6.3 } } else nil,
+			Parent = shed,
+			Name = "SmokehouseWall",
+		})
+	end
+	wall(19, 38, 27, 38, true)
+	wall(19, 46, 27, 46)
+	wall(19, 38, 19, 46)
+	wall(27, 38, 27, 46)
+	Doors.Create({ Id = "Smokehouse", Parent = shed, Hinge = Vector3.new(21.4, 0.3, 38), Direction = Vector3.xAxis, Width = 3.2, Height = 6, OpenAngle = -95, Thickness = 0.25, Color = Color3.fromRGB(74, 60, 50) })
+
+	-- Gabled roof, soot-black underneath, with a vent on the ridge.
+	local rise, run = 2.6, 4.6
+	local slope = math.atan2(rise, run)
+	local len = math.sqrt(rise * rise + run * run)
+	for _, side in { -1, 1 } do
+		box(shed, "SmokehouseRoof", Vector3.new(9.2, 0.35, len + 0.4), CFrame.new(23, 7.2 + rise / 2, 42 + side * run / 2) * CFrame.Angles(side * slope, 0, 0), Color3.fromRGB(60, 58, 58), M.CorrodedMetal)
+	end
+	for _, x in { 19, 27 } do
+		Build.Wedge({ Name = "SmokehouseGable", Size = Vector3.new(0.4, rise, 4), CFrame = CFrame.new(x, 7 + rise / 2, 40), Color = boards, Material = M.WoodPlanks, Parent = shed })
+		Build.Wedge({ Name = "SmokehouseGable", Size = Vector3.new(0.4, rise, 4), CFrame = CFrame.new(x, 7 + rise / 2, 44) * CFrame.Angles(0, math.pi, 0), Color = boards, Material = M.WoodPlanks, Parent = shed })
+	end
+	box(shed, "RoofVent", Vector3.new(1.6, 1, 1.6), CFrame.new(23, 10.2, 42), Color3.fromRGB(70, 66, 64), M.Metal)
+	box(shed, "VentCap", Vector3.new(2.2, 0.2, 2.2), CFrame.new(23, 10.8, 42), Color3.fromRGB(60, 58, 58), M.Metal)
+
+	-- Inside: two rafters full of empty hooks, and two hams still hanging in their cloth.
+	local iron = Color3.fromRGB(40, 38, 36)
+	for _, z in { 40.6, 43.4 } do
+		box(shed, "Rafter", Vector3.new(7.6, 0.4, 0.4), CFrame.new(23, 6.4, z), Color3.fromRGB(50, 40, 34), M.Wood)
+		for x = 19.9, 26.1, 0.8 do
+			box(shed, "Hook", Vector3.new(0.06, 0.5, 0.06), CFrame.new(x, 5.95, z), iron, M.Metal, { CanQuery = false, CanCollide = false })
+			box(shed, "HookTip", Vector3.new(0.06, 0.06, 0.22), CFrame.new(x, 5.72, z - 0.08), iron, M.Metal, { CanQuery = false, CanCollide = false })
+		end
+	end
+	for _, h in { Vector3.new(21.5, 4.6, 40.6), Vector3.new(25.1, 4.7, 43.4) } do
+		box(shed, "Ham", Vector3.new(0.9, 1.4, 0.8), CFrame.new(h), Color3.fromRGB(190, 176, 150), M.Fabric, { CanCollide = false })
+		box(shed, "HamString", Vector3.new(0.05, 0.6, 0.05), CFrame.new(h + Vector3.new(0, 1.0, 0)), Color3.fromRGB(150, 130, 100), M.Fabric, { CanQuery = false, CanCollide = false })
+	end
+	Build.Cylinder({ Name = "FirePit", Size = Vector3.new(2.6, 0.3, 2.6), Base = Vector3.new(23, 0.3, 42.2), Color = Color3.fromRGB(30, 28, 26), Material = M.Slate, Parent = shed })
+	box(shed, "SaltBench", Vector3.new(1.4, 2, 5), CFrame.new(26, 1.3, 42), Color3.fromRGB(110, 88, 64), M.WoodPlanks)
+	box(shed, "SaltBox", Vector3.new(1, 0.7, 1.3), CFrame.new(26, 2.65, 41.2), Color3.fromRGB(150, 120, 86), M.Wood)
+	box(shed, "Salt", Vector3.new(0.9, 0.1, 1.2), CFrame.new(26, 3.0, 41.2), Color3.fromRGB(236, 236, 230), M.Sand, { CanQuery = false })
+	box(shed, "Soot", Vector3.new(7.5, 3, 0.05), CFrame.new(23, 5.2, 45.75), Color3.fromRGB(26, 24, 22), M.Slate, { CanQuery = false, CanCollide = false, CastShadow = false })
+	box(shed, "Soot", Vector3.new(0.05, 3, 7.5), CFrame.new(19.25, 5.2, 42), Color3.fromRGB(26, 24, 22), M.Slate, { CanQuery = false, CanCollide = false, CastShadow = false })
+	-- His spare straw hat on a nail by the door.
+	box(shed, "HatCrown", Vector3.new(0.9, 0.5, 0.9), CFrame.new(19.7, 5.0, 39.0) * CFrame.Angles(0, 0, math.rad(80)), Color3.fromRGB(196, 170, 104), M.Fabric, { CanQuery = false })
+	Build.Disc(CFrame.new(19.55, 5.0, 39.0) * CFrame.Angles(0, 0, 0), 1.9, 0.08, look(shed, "HatBrim", Color3.fromRGB(190, 164, 98), M.Fabric, { CanQuery = false, CanCollide = false }))
+
+	-- The clothes. A woman's denim jacket with a college patch, a red windbreaker, a pair of
+	-- sneakers, a man's work shirt. Folded, like he's keeping them.
+	local pile = Build.Model("ClothesPile", shed)
+	refs.ClothesPile = box(pile, "DenimJacket", Vector3.new(1.6, 0.3, 1.3), CFrame.new(20.4, 0.45, 44.8) * CFrame.Angles(0, 0.3, 0), Color3.fromRGB(70, 96, 140), M.Fabric)
+	box(pile, "Windbreaker", Vector3.new(1.5, 0.25, 1.2), CFrame.new(20.5, 0.72, 44.9) * CFrame.Angles(0, -0.2, 0), Color3.fromRGB(170, 40, 36), M.Fabric, { CanQuery = false })
+	box(pile, "WorkShirt", Vector3.new(1.4, 0.2, 1.1), CFrame.new(20.4, 0.94, 44.8) * CFrame.Angles(0, 0.5, 0), Color3.fromRGB(150, 140, 110), M.Fabric, { CanQuery = false })
+	box(pile, "Patch", Vector3.new(0.35, 0.03, 0.35), CFrame.new(20.6, 0.61, 44.5), Color3.fromRGB(190, 30, 30), M.Fabric, { CanQuery = false, CanCollide = false })
+	for _, dx in { -0.35, 0.35 } do
+		box(pile, "Sneaker", Vector3.new(0.4, 0.35, 0.95), CFrame.new(21.9 + dx, 0.48, 45.1) * CFrame.Angles(0, 0.2, 0), Color3.fromRGB(226, 226, 230), M.Fabric, { CanQuery = false })
+	end
 end
 
 -- Woodpile -----------------------------------------------------------------------------------------
@@ -492,6 +578,7 @@ function Outdoor.Build(map: Instance, refs: { [string]: any })
 	buildBarn(outside, refs)
 	buildCoop(outside, refs)
 	buildWoodpile(outside, refs)
+	buildSmokehouse(outside, refs)
 
 	refs.GlimpseSpot = CFrame.lookAt(Vector3.new(Terrain.Glimpse.X, 0, Terrain.Glimpse.Y), Vector3.new(38, 0, 42))
 
