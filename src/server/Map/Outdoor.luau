@@ -6,6 +6,7 @@
 local ServerStorage = game:GetService("ServerStorage")
 
 local Build = require(script.Parent.Build)
+local Meshes = require(script.Parent.Meshes)
 local Vehicles = require(script.Parent.Vehicles)
 local Terrain = require(script.Parent.Terrain)
 local Doors = require(script.Parent.Parent.Doors)
@@ -54,7 +55,41 @@ local function railing(parent: Instance, a: Vector3, b: Vector3)
 	end
 end
 
+local GLOW = Color3.fromRGB(255, 150, 60)
+
+-- A pumpkin from the imported meshes. Carved ones face -Z (out to the yard).
+local function meshPumpkin(parent: Instance, at: Vector3, diameter: number, carved: boolean?): boolean
+	local name = if carved or diameter < 1.1 then "Pumpkin1" else "Pumpkin2"
+	if not Meshes.Has(name) then
+		return false
+	end
+	local yaw = if carved then 0 else (at.X * 7.3 + at.Z * 3.1) % (math.pi * 2)
+	local _, mesh = Meshes.Place(name, parent, CFrame.new(at) * CFrame.Angles(0, yaw, 0), { Scale = diameter, Name = "Pumpkin" })
+	if not mesh or not carved then
+		return true
+	end
+	-- The face sits on the rind: work out how far forward the surface is at each feature.
+	local half = mesh.Size / 2
+	local centre = mesh.Position
+	local function onSurface(x: number, y: number): CFrame
+		local k = 1 - (x / half.X) ^ 2 - (y / half.Y) ^ 2
+		local depth = half.Z * math.sqrt(math.max(k, 0.05)) * 0.98
+		return CFrame.new(centre) * CFrame.new(x, y, -depth)
+	end
+	local s = diameter / 1.2
+	for _, side in { -1, 1 } do
+		box(parent, "Eye", Vector3.new(0.28, 0.28, 0.06) * s, onSurface(side * 0.26 * s, 0.14 * s) * CFrame.Angles(0, 0, math.rad(45)), GLOW, M.Neon, { CanQuery = false })
+	end
+	box(parent, "Grin", Vector3.new(0.6, 0.13, 0.06) * s, onSurface(0, -0.16 * s), GLOW, M.Neon, { CanQuery = false })
+	local candle = Build.PointLight(mesh, 7, 0.7, Color3.fromRGB(255, 150, 70), false)
+	candle.Name = "Candle"
+	return true
+end
+
 local function pumpkin(parent: Instance, at: Vector3, diameter: number, carved: boolean?)
+	if meshPumpkin(parent, at, diameter, carved) then
+		return
+	end
 	local ball = Build.Ball(at + Vector3.new(0, diameter / 2 - 0.05, 0), diameter, look(parent, "Pumpkin", Color3.fromRGB(214, 110, 30), M.SmoothPlastic))
 	box(parent, "Stem", Vector3.new(0.15, 0.3, 0.15), CFrame.new(at + Vector3.new(0, diameter - 0.05, 0)) * CFrame.Angles(0, 0, 0.2), Color3.fromRGB(80, 90, 40), M.Wood)
 	if carved then

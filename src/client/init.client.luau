@@ -15,6 +15,8 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local ViewModel = require(script.ViewModel)
+local PassesClient = require(script.PassesClient)
+local TouchControls = require(script.TouchControls)
 local Hud = require(script.UI.Hud)
 local Phone = require(script.UI.Phone)
 local Screens = require(script.UI.Screens)
@@ -41,7 +43,20 @@ end)
 CameraController.Start()
 Ambient.Start()
 
-Interactor.OnTargetChanged = Hud.SetPrompt
+Hud.TouchMode = TouchControls.Active
+Interactor.OnTargetChanged = function(prompt)
+	Hud.SetPrompt(prompt)
+	TouchControls.SetPrompt(prompt)
+end
+
+-- Game pass keys (G) and the touch buttons only work while actually playing.
+local function inMenus(): boolean
+	return Movement.Blocked or Screens.IsModal()
+end
+PassesClient.CanUseKeys = function()
+	return not inMenus()
+end
+TouchControls.Start(inMenus)
 
 Screens.OnModalChanged = function(isModal)
 	CameraController.MouseFree = isModal
@@ -119,6 +134,18 @@ local handlers: { [string]: (any) -> () } = {
 	HoldBreath = function(p)
 		local ok = Screens.HoldBreath(p.Duration, p.Capacity)
 		reply:FireServer(p.Id, ok)
+	end,
+	CaughtMenu = function(p)
+		Hud.SetVisible(false)
+		Screens.CaughtMenu(p.CanRetry == true, function(answer)
+			if answer ~= "GiveUp" then
+				Hud.SetVisible(true)
+			end
+			reply:FireServer(p.Id, answer)
+		end)
+	end,
+	Passes = function(p)
+		PassesClient.Update(p)
 	end,
 	Sound = function(p)
 		Audio.Play(p.Name)

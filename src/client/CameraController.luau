@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local InputState = require(script.Parent.InputState)
 
 local CameraController = {}
 
@@ -119,7 +120,9 @@ local function update(dt: number)
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
 	end
-	local delta = if CameraController.MouseFree then Vector2.zero else UserInputService:GetMouseDelta()
+	-- Mouse movement, plus touch drags on phones and tablets.
+	local touchLook = InputState.TakeLook() * 1.3
+	local delta = if CameraController.MouseFree then Vector2.zero else UserInputService:GetMouseDelta() + touchLook
 	local k = 0.0045 * CameraController.Sensitivity
 
 	if lookTween then

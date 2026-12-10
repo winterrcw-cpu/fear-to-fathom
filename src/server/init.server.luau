@@ -18,6 +18,7 @@ local Doors = require(script.Doors)
 local Session = require(script.Session)
 local Story = require(script.Story)
 local Progress = require(script.Progress)
+local Passes = require(script.Passes)
 
 Players.CharacterAutoLoads = false
 
@@ -55,6 +56,9 @@ local function teardown()
 		session:Destroy()
 		session = nil
 	end
+	if activePlayer then
+		Passes.ClearInvisible(activePlayer)
+	end
 	running = false
 	Interaction.Clear()
 	Director.CancelAll()
@@ -75,6 +79,7 @@ local function startStory(player: Player)
 		return
 	end
 	running = true
+	Passes.ResetNight(player)
 	local s = Session.new(player, refs)
 	session = s
 	s:Spawn(function()
@@ -98,14 +103,18 @@ local function restart(player: Player)
 	showMenu(player)
 end
 
-Players.PlayerAdded:Connect(function(player: Player)
-	if activePlayer and activePlayer.Parent then
+local function onPlayerAdded(player: Player)
+	if activePlayer and activePlayer.Parent and activePlayer ~= player then
 		player:Kick("TOLD IN THE DARK is a single-player story. Please join a new server.")
 		return
+	end
+	if activePlayer == player then
+		return -- already set up
 	end
 	activePlayer = player
 	resetAttributes(player)
 	Progress.Load(player)
+	Passes.Load(player)
 	player.CharacterAdded:Connect(function(character)
 		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
 		humanoid.BreakJointsOnDeath = false
@@ -117,9 +126,12 @@ Players.PlayerAdded:Connect(function(player: Player)
 	task.delay(1, function()
 		if player.Parent and not running then
 			showMenu(player)
+			Passes.Push(player)
 		end
 	end)
-end)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	if player == activePlayer then
@@ -142,6 +154,7 @@ Remotes.Get("MenuAction").OnServerEvent:Connect(function(player: Player, action:
 		if not running then
 			showMenu(player)
 		end
+		Passes.Push(player)
 	elseif action == "Flashlight" then
 		if session then
 			session.FlashlightOn = value == true
@@ -153,13 +166,25 @@ Remotes.Get("MenuAction").OnServerEvent:Connect(function(player: Player, action:
 	end
 end)
 
+-- Game pass perks used during play (buying them is done from the client).
+Remotes.Get("PassAction").OnServerEvent:Connect(function(player: Player, action: any)
+	if player ~= activePlayer then
+		return
+	end
+	if action == "Vanish" then
+		-- Only while the night is actually being played, not in menus or cutscenes.
+		local s = session
+		if not (running and s and s.Alive and not s.Ended) or player:GetAttribute("Frozen") == true then
+			return
+		end
+		local ok, why = Passes.TryVanish(player)
+		if not ok and why == "Cooldown" then
+			Director.Send(player, "Notify", { Text = "Unseen is still recharging" })
+		end
+	end
+end)
+
 -- Studio "Play" can start before PlayerAdded is connected.
 for _, player in Players:GetPlayers() do
-	task.spawn(function()
-		if not activePlayer then
-			activePlayer = player
-			player:LoadCharacter()
-			showMenu(player)
-		end
-	end)
+	task.spawn(onPlayerAdded, player)
 end

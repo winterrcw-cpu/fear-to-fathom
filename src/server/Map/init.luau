@@ -6,6 +6,7 @@ local House = require(script.House)
 local HouseDetail = require(script.HouseDetail)
 local Outdoor = require(script.Outdoor)
 local Terrain = require(script.Terrain)
+local Meshes = require(script.Meshes)
 local Nature = require(script.Nature)
 local Props = require(script.Props)
 local Build = require(script.Build)
@@ -142,6 +143,7 @@ function Map.Build(): { [string]: any }
 		old:Destroy()
 	end
 	Doors.Clear()
+	Meshes.Load()
 	Terrain.Build()
 	buildScenery()
 

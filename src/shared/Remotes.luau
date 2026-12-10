@@ -12,6 +12,7 @@ local NAMES = {
 	"ChoiceMade", -- client -> server: answer to a dialogue choice
 	"BreathResult", -- client -> server: result of the hold-breath check
 	"MenuAction", -- client -> server: main menu / ending screen buttons
+	"PassAction", -- client -> server: use a game pass perk (e.g. "Vanish")
 }
 
 local Remotes = {}

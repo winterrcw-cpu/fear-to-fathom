@@ -1,6 +1,6 @@
 --!strict
--- Full-screen and modal UI: dialogue choices, the narrated intro, the main menu,
--- ending screens and the hold-your-breath prompt.
+-- Full-screen and modal UI: dialogue choices, the narrated intro, the main menu (with the
+-- game pass store), the caught screen, ending screens and the hold-your-breath prompt.
 
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,8 +8,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local EndingsData = require(Shared:WaitForChild("Endings"))
+local GamePasses = require(Shared:WaitForChild("GamePasses"))
 local Kit = require(script.Parent.Kit)
 local Audio = require(script.Parent.Parent.Audio)
+local InputState = require(script.Parent.Parent.InputState)
+local PassesClient = require(script.Parent.Parent.PassesClient)
+
+local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 local Screens = {}
 
@@ -168,7 +173,7 @@ local narrHint = Kit.new("TextLabel", {
 	Size = UDim2.fromOffset(400, 20),
 	TextSize = 14,
 	TextColor3 = Color3.fromRGB(120, 118, 112),
-	Text = "click or press SPACE to continue",
+	Text = if touchOnly then "tap to continue" else "click or press SPACE to continue",
 	ZIndex = 11,
 	Parent = narration,
 })
@@ -179,7 +184,8 @@ UserInputService.InputBegan:Connect(function(input)
 	if not narrating then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return or input.UserInputType == Enum.UserInputType.MouseButton1 then
+	local t = input.UserInputType
+	if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return or t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
 		advance:Fire()
 	end
 end)
@@ -251,7 +257,7 @@ local breathLabel = Kit.new("TextLabel", {
 	Size = UDim2.new(1, 0, 0, 30),
 	Font = Kit.FontBold,
 	TextSize = 20,
-	Text = "HOLD  [SPACE]  TO HOLD YOUR BREATH",
+	Text = "",
 	TextStrokeTransparency = 0.4,
 	Parent = breath,
 })
@@ -267,6 +273,30 @@ local breathFill = Kit.new("Frame", {
 	BackgroundColor3 = Color3.fromRGB(200, 220, 240),
 	Parent = breathBack,
 })
+-- On touch screens: a big button to press and hold.
+local breathButton = Kit.new("TextButton", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 56),
+	Size = UDim2.fromOffset(120, 120),
+	BackgroundColor3 = Color3.fromRGB(20, 24, 30),
+	BackgroundTransparency = 0.35,
+	Font = Kit.FontBold,
+	TextSize = 20,
+	Text = "HOLD",
+	Visible = touchOnly,
+	Parent = breath,
+}, { Kit.new("UICorner", { CornerRadius = UDim.new(1, 0) }), Kit.new("UIStroke", { Color = Color3.fromRGB(200, 220, 240), Transparency = 0.4, Thickness = 2 }) })
+breathButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		InputState.Breath = true
+	end
+end)
+breathButton.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		InputState.Breath = false
+	end
+end)
+local BREATH_PROMPT = if touchOnly then "PRESS AND HOLD TO HOLD YOUR BREATH" else "HOLD  [SPACE]  TO HOLD YOUR BREATH"
 
 -- Returns true if the player held their breath long enough without running out of air.
 function Screens.HoldBreath(duration: number, capacity: number?): boolean
@@ -274,7 +304,8 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 	breath.Visible = true
 	breathFill.Size = UDim2.fromScale(1, 1)
 	breathFill.BackgroundColor3 = Color3.fromRGB(200, 220, 240)
-	breathLabel.Text = "HOLD  [SPACE]  TO HOLD YOUR BREATH"
+	breathLabel.Text = BREATH_PROMPT
+	InputState.Breath = false
 	local start = os.clock()
 	local air = cap
 	local holding = false
@@ -284,7 +315,7 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 	local grace = 1.6
 	while os.clock() - start < duration + grace do
 		local dt = task.wait()
-		local down = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+		local down = UserInputService:IsKeyDown(Enum.KeyCode.Space) or InputState.Breath
 		if down then
 			holding = true
 			everHeld = true
@@ -309,6 +340,7 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 		end
 	end
 	breath.Visible = false
+	InputState.Breath = false
 	if not ok then
 		Audio.Play("Gasp")
 	end
@@ -365,7 +397,9 @@ local menuButtons = Kit.new("Frame", {
 local beginButton = button("Begin", menuButtons, 1)
 local endingsButton = button("Endings", menuButtons, 2)
 local filterButton = button("VHS filter: On", menuButtons, 3)
-local sensButton = button("Mouse sensitivity: 0.6", menuButtons, 4)
+local sensButton = button(if touchOnly then "Look sensitivity: 0.6" else "Mouse sensitivity: 0.6", menuButtons, 4)
+local storeButton = button("Game passes", menuButtons, 5)
+storeButton.Visible = false
 
 Kit.new("TextLabel", {
 	Name = "Controls",
@@ -377,7 +411,9 @@ Kit.new("TextLabel", {
 	TextSize = 14,
 	TextColor3 = Color3.fromRGB(150, 146, 138),
 	TextWrapped = true,
-	Text = "WASD move  ·  SHIFT run  ·  C / CTRL crouch  ·  E or click interact  ·  F flashlight  ·  TAB phone\nBest played with headphones, alone, with the lights off.",
+	Text = if touchOnly
+		then "Drag to look  ·  stick to move  ·  buttons on the right to run, crouch, use things and more\nBest played with headphones, alone, with the lights off."
+		else "WASD move  ·  SHIFT run  ·  C / CTRL crouch  ·  E or click interact  ·  F flashlight  ·  TAB phone\nBest played with headphones, alone, with the lights off.",
 	Parent = menu,
 })
 
@@ -395,6 +431,80 @@ local endingsPanel = Kit.new("Frame", {
 	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }),
 	Kit.new("UICorner", { CornerRadius = UDim.new(0, 6) }),
 })
+
+-- Game pass store, in the same spot as the endings list.
+local storePanel = Kit.new("Frame", {
+	Name = "StorePanel",
+	Position = UDim2.new(0, 420, 0.22, 140),
+	Size = UDim2.fromOffset(420, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 0.4,
+	Visible = false,
+	Parent = menu,
+}, {
+	Kit.new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
+	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }),
+	Kit.new("UICorner", { CornerRadius = UDim.new(0, 6) }),
+})
+
+local function refreshStore()
+	for _, c in storePanel:GetChildren() do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+	local any = false
+	for i, pass in GamePasses.List do
+		if PassesClient.Enabled(pass.Key) then
+			any = true
+			local owned = PassesClient.Owns(pass.Key)
+			local card = Kit.new("Frame", {
+				LayoutOrder = i,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				Parent = storePanel,
+			}, { Kit.new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+			Kit.new("TextLabel", {
+				LayoutOrder = 1,
+				Size = UDim2.new(1, 0, 0, 22),
+				Font = Kit.FontBold,
+				TextSize = 17,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Text = pass.Name,
+				Parent = card,
+			})
+			Kit.new("TextLabel", {
+				LayoutOrder = 2,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				TextSize = 15,
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextColor3 = Color3.fromRGB(190, 186, 176),
+				Text = pass.Description,
+				Parent = card,
+			})
+			local buy = button(if owned then "Owned" else "Buy", card, 3)
+			buy.Size = UDim2.new(0, 140, 0, 34)
+			buy.TextXAlignment = Enum.TextXAlignment.Center
+			if owned then
+				buy.TextColor3 = Color3.fromRGB(150, 200, 160)
+				buy.AutoButtonColor = false
+			else
+				buy.Activated:Connect(function()
+					Audio.Play("UIClick")
+					PassesClient.Prompt(pass.Key)
+				end)
+			end
+		end
+	end
+	storeButton.Visible = any
+	if not any then
+		storePanel.Visible = false
+	end
+end
 
 local KIND_COLORS = {
 	Good = Color3.fromRGB(150, 200, 160),
@@ -460,6 +570,12 @@ end)
 endingsButton.Activated:Connect(function()
 	Audio.Play("UIClick")
 	endingsPanel.Visible = not endingsPanel.Visible
+	storePanel.Visible = false
+end)
+storeButton.Activated:Connect(function()
+	Audio.Play("UIClick")
+	storePanel.Visible = not storePanel.Visible
+	endingsPanel.Visible = false
 end)
 filterButton.Activated:Connect(function()
 	Audio.Play("UIClick")
@@ -474,7 +590,7 @@ sensButton.Activated:Connect(function()
 	local index = table.find(SENS_STEPS, sensitivity) or 3
 	index = index % #SENS_STEPS + 1
 	sensitivity = SENS_STEPS[index]
-	sensButton.Text = string.format("Mouse sensitivity: %.2g", sensitivity)
+	sensButton.Text = string.format(if touchOnly then "Look sensitivity: %.2g" else "Mouse sensitivity: %.2g", sensitivity)
 	if Screens.OnSensitivity then
 		Screens.OnSensitivity(sensitivity)
 	end
@@ -486,8 +602,120 @@ function Screens.ShowMenu(show: boolean, unlocked: { string }?)
 	end
 	menu.Visible = show
 	endingsPanel.Visible = false
+	storePanel.Visible = false
+	refreshStore()
 	setModal("Menu", show)
 end
+
+-- Caught screen ----------------------------------------------------------------------------------
+local caught = Kit.new("Frame", {
+	Name = "Caught",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	Visible = false,
+	ZIndex = 30,
+	Parent = gui,
+})
+local caughtTitle = Kit.new("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.28, 0),
+	Size = UDim2.fromOffset(800, 64),
+	Font = Kit.FontStory,
+	TextSize = 50,
+	TextColor3 = Color3.fromRGB(210, 120, 110),
+	Text = "He caught you.",
+	ZIndex = 31,
+	Parent = caught,
+})
+local caughtButtons = Kit.new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.28, 110),
+	Size = UDim2.fromOffset(440, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	ZIndex = 31,
+	Parent = caught,
+}, { Kit.new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }) })
+
+local function caughtButton(order: number): TextButton
+	local b = button("", caughtButtons, order)
+	b.Size = UDim2.new(1, 0, 0, 46)
+	b.TextXAlignment = Enum.TextXAlignment.Center
+	b.ZIndex = 32
+	return b
+end
+local reviveButton = caughtButton(1)
+local retryButton = caughtButton(2)
+retryButton.Text = "Try again from the last checkpoint"
+local giveUpButton = caughtButton(3)
+giveUpButton.Text = "Give up"
+
+local caughtCallback: ((string) -> ())? = nil
+local caughtCanRetry = true
+
+local function refreshCaught()
+	local name = GamePasses.Revive.Name
+	reviveButton.Visible = PassesClient.Enabled("Revive")
+	if PassesClient.Owns("Revive") then
+		local left = PassesClient.RevivesLeft()
+		reviveButton.Text = if left > 0 then string.format("%s: get back up right here  (%d left)", name, left) else string.format("%s: none left tonight", name)
+		reviveButton.TextTransparency = if left > 0 then 0 else 0.5
+	else
+		reviveButton.Text = string.format("%s: get back up right here  ·  Game Pass", name)
+		reviveButton.TextTransparency = 0
+	end
+	retryButton.Visible = caughtCanRetry
+end
+
+local function answerCaught(answer: string)
+	local cb = caughtCallback
+	if not cb then
+		return
+	end
+	caughtCallback = nil
+	caught.Visible = false
+	setModal("Caught", false)
+	Audio.Play("UIClick")
+	cb(answer)
+end
+
+reviveButton.Activated:Connect(function()
+	if not caughtCallback then
+		return
+	end
+	if not PassesClient.Owns("Revive") then
+		Audio.Play("UIClick")
+		PassesClient.Prompt("Revive")
+	elseif PassesClient.RevivesLeft() > 0 then
+		answerCaught("Revive")
+	end
+end)
+retryButton.Activated:Connect(function()
+	answerCaught("Retry")
+end)
+giveUpButton.Activated:Connect(function()
+	answerCaught("GiveUp")
+end)
+
+-- Shown on black after he catches you; `callback` gets "Revive", "Retry" or "GiveUp".
+function Screens.CaughtMenu(canRetry: boolean, callback: (string) -> ())
+	caughtCallback = callback
+	caughtCanRetry = canRetry
+	refreshCaught()
+	caught.Visible = true
+	caughtTitle.TextTransparency = 1
+	Kit.Tween(caughtTitle, 1.2, { TextTransparency = 0 })
+	setModal("Caught", true)
+end
+
+PassesClient.Changed:Connect(function()
+	if caught.Visible then
+		refreshCaught()
+	end
+	if menu.Visible then
+		refreshStore()
+	end
+end)
 
 -- Ending screen -----------------------------------------------------------------------------------
 local ending = Kit.new("Frame", {
@@ -581,6 +809,9 @@ function Screens.Reset()
 	breath.Visible = false
 	narration.Visible = false
 	ending.Visible = false
+	caught.Visible = false
+	caughtCallback = nil
+	InputState.Breath = false
 	table.clear(modal)
 	if Screens.OnModalChanged then
 		Screens.OnModalChanged(false)

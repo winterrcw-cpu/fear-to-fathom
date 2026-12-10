@@ -1,0 +1,8 @@
+# Wrenfield Farm models
+newmtl WrenfieldAtlas
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.000 0.000 0.000
+Ns 1
+illum 1
+map_Kd WrenfieldAtlas.png

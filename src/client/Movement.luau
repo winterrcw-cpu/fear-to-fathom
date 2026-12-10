@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local CameraController = require(script.Parent.CameraController)
+local InputState = require(script.Parent.InputState)
 
 local Movement = {}
 
@@ -26,12 +27,21 @@ local function isDown(key: Enum.KeyCode): boolean
 	return UserInputService:IsKeyDown(key)
 end
 
+-- C, or the CROUCH touch button.
+function Movement.ToggleCrouch()
+	crouchToggle = not crouchToggle
+end
+
+function Movement.IsCrouching(): boolean
+	return crouchToggle
+end
+
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.C then
-		crouchToggle = not crouchToggle
+		Movement.ToggleCrouch()
 	end
 end)
 
@@ -44,7 +54,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local frozen = player:GetAttribute("Frozen") == true or player:GetAttribute("Hidden") ~= nil or Movement.Blocked
 	local moving = humanoid.MoveDirection.Magnitude > 0.1
 	local crouching = not frozen and (crouchToggle or isDown(Enum.KeyCode.LeftControl))
-	local wantsSprint = not frozen and not crouching and moving and isDown(Enum.KeyCode.LeftShift)
+	local wantsSprint = not frozen and not crouching and moving and (isDown(Enum.KeyCode.LeftShift) or InputState.Sprint)
 
 	if exhausted and stamina > Config.StaminaMax * 0.35 then
 		exhausted = false

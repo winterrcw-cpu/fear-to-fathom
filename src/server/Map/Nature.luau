@@ -6,9 +6,13 @@
 --   * no trees in the farmyard, on the stalker's routes, or between the house and the road
 --     (you have to be able to see the truck at the end of the driveway from the windows);
 --   * nothing solid in the line from the chicken coop to the figure in the trees (Chapter 1).
+--
+-- Each tree, bush and corn row uses the imported mesh models when the place has them
+-- (see Meshes.luau) and falls back to plain parts when it doesn't.
 
 local Build = require(script.Parent.Build)
 local Terrain = require(script.Parent.Terrain)
+local Meshes = require(script.Parent.Meshes)
 
 local Nature = {}
 
@@ -34,10 +38,25 @@ local function leafProps(parent: Instance, colour: Color3, material: Enum.Materi
 	return { Name = "Leaves", Color = colour, Material = material, CanCollide = false, Parent = parent }
 end
 
+-- Puts a random imported mesh of `kind` at `base`, turned at random. False if there are none.
+local function meshAt(kind: string, parent: Instance, base: Vector3, rng: Random, scale: number, shadow: boolean?): boolean
+	local name = Meshes.Pick(kind, rng)
+	if not name then
+		return false
+	end
+	local at = CFrame.new(base) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+	Meshes.Place(name, parent, at, { Scale = scale, Shadow = shadow })
+	return true
+end
+
 -- Tree models -----------------------------------------------------------------------------------
 
 -- Tiered evergreen. `detail` false gives a cheap 3-part version for the far treeline.
 function Nature.Pine(parent: Instance, base: Vector3, rng: Random, detail: boolean)
+	-- Far-off trees skip their shadows: nobody gets close enough to see them.
+	if meshAt("Pine", parent, base, rng, rng:NextNumber(0.72, 1.08), detail) then
+		return
+	end
 	local height = rng:NextNumber(20, 34)
 	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, height * 0.55, 0), rng:NextNumber(1.1, 1.7), trunkProps(parent, BARK))
 	local layers = if detail then 4 else 2
@@ -66,6 +85,10 @@ end
 
 -- Broadleaf tree in autumn colour. Some are half bare.
 function Nature.Autumn(parent: Instance, base: Vector3, rng: Random, scale: number?)
+	local kind = if rng:NextNumber() < 0.22 and #Meshes.Variants("AutumnBare") > 0 then "AutumnBare" else "Autumn"
+	if meshAt(kind, parent, base, rng, rng:NextNumber(0.85, 1.2) * (scale or 1)) then
+		return
+	end
 	local height = rng:NextNumber(18, 28) * (scale or 1)
 	local top = base + Vector3.new(0, height * 0.62, 0)
 	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1.3, 2) * (scale or 1), trunkProps(parent, BARK))
@@ -91,6 +114,9 @@ end
 
 -- Leafless, grey, crooked. The spooky ones.
 function Nature.Dead(parent: Instance, base: Vector3, rng: Random)
+	if meshAt("Dead", parent, base, rng, rng:NextNumber(0.85, 1.25)) then
+		return
+	end
 	local height = rng:NextNumber(14, 24)
 	local top = base + Vector3.new(rng:NextNumber(-1, 1), height * 0.8, rng:NextNumber(-1, 1))
 	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1, 1.6), trunkProps(parent, DEAD_BARK))
@@ -108,6 +134,24 @@ function Nature.Dead(parent: Instance, base: Vector3, rng: Random)
 end
 
 function Nature.Bush(parent: Instance, base: Vector3, rng: Random, colour: Color3?)
+	-- A colour asked for means a red one; otherwise one of the green/brown ones.
+	local name: string? = nil
+	if colour then
+		name = if Meshes.Has("BushRed") then "BushRed" else nil
+	else
+		local greens = {}
+		for _, n in Meshes.Variants("Bush") do
+			if n ~= "BushRed" then
+				table.insert(greens, n)
+			end
+		end
+		name = if #greens > 0 then greens[rng:NextInteger(1, #greens)] else nil
+	end
+	if name then
+		local at = CFrame.new(base) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		Meshes.Place(name, parent, at, { Scale = rng:NextNumber(0.8, 1.3) })
+		return
+	end
 	local c = colour or Color3.fromRGB(52, 64, 40)
 	for _ = 1, rng:NextInteger(2, 3) do
 		local d = rng:NextNumber(2.2, 3.6)
@@ -117,8 +161,7 @@ function Nature.Bush(parent: Instance, base: Vector3, rng: Random, colour: Color
 end
 
 -- The big oak in the front yard, with a tire swing that creaks in the wind.
-local function frontOak(parent: Instance, base: Vector3)
-	local oak = Build.Model("FrontOak", parent)
+local function oakParts(oak: Model, base: Vector3)
 	local rng = Random.new(31)
 	local bark = trunkProps(oak, Color3.fromRGB(58, 44, 34))
 	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, 14, 0), 3.2, bark)
@@ -137,6 +180,14 @@ local function frontOak(parent: Instance, base: Vector3)
 		Build.Ball(tip + Vector3.new(0, 1.5, 0), rng:NextNumber(9, 11.5), leafProps(oak, colour, M.LeafyGrass))
 	end
 	Build.Ball(base + Vector3.new(1, 19, -1), 11, leafProps(oak, AUTUMN[2], M.LeafyGrass))
+end
+
+local function frontOak(parent: Instance, base: Vector3)
+	local oak = Build.Model("FrontOak", parent)
+	-- The mesh's swing branch is built to pass through the rope's top (see tools/assetgen).
+	if not Meshes.Place("FrontOak", oak, CFrame.new(base), { Name = "Tree" }) then
+		oakParts(oak, base)
+	end
 
 	-- Tire swing hanging off the first branch.
 	local anchor = base + Vector3.new(6.3, 13.85, 0.7)
@@ -304,9 +355,41 @@ end
 Nature.Cornfield = { Min = Vector2.new(98, -137), Max = Vector2.new(150, -65) }
 Nature.ScarecrowSpot = Vector2.new(99.6, -68.5)
 
+-- Rows of corn made from the CornRow meshes: each is a 9.2-stud length of one row.
+local function meshCornfield(folder: Instance, rng: Random): boolean
+	local variants = Meshes.Variants("CornRow")
+	if #variants == 0 then
+		return false
+	end
+	local field = Nature.Cornfield
+	local length = field.Max.Y - field.Min.Y
+	local count = math.max(1, math.floor(length / 9.2 + 0.5))
+	local segment = length / count
+	local x = field.Min.X
+	while x <= field.Max.X do
+		for i = 0, count - 1 do
+			local z = field.Min.Y + (i + 0.5) * segment
+			local centre = Vector2.new(x + rng:NextNumber(-0.25, 0.25), z)
+			-- A clearing round the scarecrow, and the odd gap where a stretch has died off.
+			local nearScarecrow = math.abs(centre.X - Nature.ScarecrowSpot.X) < 2.4 and math.abs(z - Nature.ScarecrowSpot.Y) < segment / 2 + 1.8
+			if not nearScarecrow and rng:NextNumber() > 0.03 then
+				local name = variants[rng:NextInteger(1, #variants)]
+				local flip = if rng:NextNumber() < 0.5 then 0 else math.pi
+				local at = CFrame.new(centre.X, 0, centre.Y) * CFrame.Angles(0, flip, 0)
+				Meshes.Place(name, folder, at, { Scale = segment / 9.2 * rng:NextNumber(0.97, 1.05), Shadow = false, Collide = false })
+			end
+		end
+		x += 3.2
+	end
+	return true
+end
+
 local function buildCornfield(parent: Instance)
 	local folder = Build.Folder("Cornfield", parent)
 	local rng = Random.new(2006)
+	if meshCornfield(folder, rng) then
+		return
+	end
 	local field = Nature.Cornfield
 	local stalk = { Color3.fromRGB(172, 150, 98), Color3.fromRGB(140, 118, 76) }
 	local x = field.Min.X
@@ -380,12 +463,52 @@ local function buildPondEdge(parent: Instance)
 	end
 end
 
+-- Rocks ----------------------------------------------------------------------------------------
+
+-- Boulders and stones. Mesh-only: the part-built scenery never had them.
+local function buildRocks(parent: Instance)
+	if #Meshes.Variants("Rock") == 0 then
+		return
+	end
+	local folder = Build.Folder("Rocks", parent)
+	local rng = Random.new(1717)
+	local function rock(p: Vector2, scale: number)
+		local name = Meshes.Pick("Rock", rng) :: string
+		local at = CFrame.new(ground(p) - Vector3.new(0, 0.12 * scale, 0)) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		Meshes.Place(name, folder, at, { Scale = scale })
+	end
+	local W = Terrain.Woods
+	for _, p in scatter({ W.North, W.West, W.East }, 70, 5, rng, woodsSpot) do
+		rock(p, rng:NextNumber(0.5, 1.6))
+	end
+	-- A few round the pond, clear of the dock on the east bank.
+	local c, r = Terrain.Pond.Center, Terrain.Pond.Radius
+	for _ = 1, 9 do
+		local a = rng:NextNumber(0.6, math.pi * 2 - 0.6)
+		rock(c + Vector2.new(math.cos(a), math.sin(a)) * (r + rng:NextNumber(2.5, 5)), rng:NextNumber(0.4, 1))
+	end
+	-- Bigger ones out past the fence.
+	local b = Terrain.Bounds
+	local margin = 80
+	local outside = {
+		{ Min = Vector2.new(b.Min.X - margin, b.Max.Y + 4), Max = Vector2.new(b.Max.X + margin, b.Max.Y + margin) },
+		{ Min = Vector2.new(b.Min.X - margin, b.Min.Y - margin), Max = Vector2.new(b.Min.X - 4, b.Max.Y + 4) },
+		{ Min = Vector2.new(b.Max.X + 4, b.Min.Y - margin), Max = Vector2.new(b.Max.X + margin, b.Max.Y + 4) },
+	}
+	for _, p in scatter(outside, 60, 10, rng, function()
+		return true
+	end) do
+		rock(p, rng:NextNumber(1, 2.6))
+	end
+end
+
 function Nature.Build(parent: Instance)
 	buildWoods(parent)
 	buildFarTreeline(parent)
 	buildYardTrees(parent)
 	buildCornfield(parent)
 	buildPondEdge(parent)
+	buildRocks(parent)
 end
 
 return Nature

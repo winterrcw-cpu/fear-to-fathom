@@ -33,9 +33,12 @@ local prompt = Kit.new("TextLabel", {
 	Parent = gui,
 })
 
+-- On touch screens the prompt has no key; the USE button does it.
+Hud.TouchMode = false
+
 function Hud.SetPrompt(text: string?)
 	if text then
-		prompt.Text = string.format('<font color="#e8c37a">[E]</font>  %s', Kit.Escape(text))
+		prompt.Text = if Hud.TouchMode then Kit.Escape(text) else string.format('<font color="#e8c37a">[E]</font>  %s', Kit.Escape(text))
 		prompt.Visible = true
 		crosshair.Size = UDim2.fromOffset(7, 7)
 		crosshair.BackgroundTransparency = 0.1
@@ -277,7 +280,36 @@ function Hud.SetStamina(fraction: number)
 	staminaFill.Size = UDim2.fromScale(fraction, 1)
 end
 
+-- Game pass status (top right), e.g. "[G] Unseen · ready".
+local passStatus = Kit.new("TextLabel", {
+	Name = "PassStatus",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -30, 0, 30),
+	Size = UDim2.fromOffset(0, 0),
+	AutomaticSize = Enum.AutomaticSize.XY,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Color3.fromRGB(200, 196, 186),
+	TextTransparency = 0.25,
+	TextStrokeTransparency = 0.7,
+	Text = "",
+	Visible = false,
+	Parent = gui,
+})
+local passText: string? = nil
+local hudVisible = false
+
+function Hud.SetPassStatus(text: string?, active: boolean)
+	passText = text
+	passStatus.Text = text or ""
+	passStatus.TextColor3 = if active then Color3.fromRGB(170, 200, 255) else Color3.fromRGB(200, 196, 186)
+	passStatus.TextTransparency = if active then 0 else 0.25
+	passStatus.Visible = hudVisible and text ~= nil
+end
+
 function Hud.SetVisible(visible: boolean)
+	hudVisible = visible
+	passStatus.Visible = visible and passText ~= nil
 	objectives.Visible = visible
 	crosshair.Visible = visible
 	if not visible then

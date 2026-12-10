@@ -397,7 +397,8 @@ function Stalker.CanSee(self: Stalker, player: Player, flashlightOn: boolean?): 
 	if not self.Spawned then
 		return false
 	end
-	if player:GetAttribute("Hidden") then
+	-- Hiding, or invisible (the Unseen game pass / just after a revive).
+	if player:GetAttribute("Hidden") or player:GetAttribute("Invisible") then
 		return false
 	end
 	local character = player.Character
@@ -459,6 +460,11 @@ function Stalker.Chase(
 		end
 		-- Never chase forever (e.g. staring at the player through a window).
 		if now - started > 25 then
+			result = "Lost"
+			break
+		end
+		if player:GetAttribute("Invisible") then
+			-- Gone, right in front of him.
 			result = "Lost"
 			break
 		end

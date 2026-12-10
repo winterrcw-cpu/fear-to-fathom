@@ -133,6 +133,60 @@ return {
       </Item>
       <Item class="ModuleScript" referent="5">
         <Properties>
+          <string name="Name">GamePasses</string>
+          <string name="Source"><![CDATA[--!strict
+-- The game's passes. To switch one on for real players:
+--   1. Creator Dashboard > your experience > Monetization > Passes > Create a Pass.
+--   2. Put its ID (the number in the pass's web address) in `Id` below, then publish.
+-- A pass whose Id is 0 doesn't show up in a live game. In Studio every pass counts as owned
+-- while StudioTestMode is on, so you can play with them before they exist.
+
+export type Pass = {
+	Key: string,
+	Id: number,
+	Name: string,
+	Description: string,
+}
+
+local GamePasses = {}
+
+GamePasses.StudioTestMode = true
+
+-- Get back up where he caught you, instead of starting the section over.
+GamePasses.Revive = {
+	Key = "Revive",
+	Id = 0,
+	Name = "Second Wind",
+	Description = "When he catches you, get back up right where you fell instead of starting over. Three times a night.",
+	PerNight = 3,
+	GraceSeconds = 6, -- after getting up, he can't see you for this long
+}
+
+-- One minute where he can't see you at all.
+GamePasses.Vanish = {
+	Key = "Vanish",
+	Id = 0,
+	Name = "Unseen",
+	Description = "Press G to turn invisible to him for 60 seconds. Recharges after three minutes.",
+	Duration = 60,
+	Cooldown = 180, -- seconds from one use to the next
+	KeyCode = Enum.KeyCode.G,
+}
+
+-- In the order they're listed in the store.
+GamePasses.List = { GamePasses.Revive, GamePasses.Vanish } :: { Pass }
+
+GamePasses.ByKey = {} :: { [string]: Pass }
+for _, pass in GamePasses.List do
+	GamePasses.ByKey[pass.Key] = pass
+end
+
+return GamePasses
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="6">
+        <Properties>
           <string name="Name">Items</string>
           <string name="Source"><![CDATA[--!strict
 -- Items the player can carry. Each one is drawn in the lower right of the screen
@@ -223,7 +277,7 @@ return Items
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="6">
+      <Item class="ModuleScript" referent="7">
         <Properties>
           <string name="Name">Remotes</string>
           <string name="Source"><![CDATA[--!strict
@@ -240,6 +294,7 @@ local NAMES = {
 	"ChoiceMade", -- client -> server: answer to a dialogue choice
 	"BreathResult", -- client -> server: result of the hold-breath check
 	"MenuAction", -- client -> server: main menu / ending screen buttons
+	"PassAction", -- client -> server: use a game pass perk (e.g. "Vanish")
 }
 
 local Remotes = {}
@@ -273,7 +328,7 @@ return Remotes
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="7">
+      <Item class="ModuleScript" referent="8">
         <Properties>
           <string name="Name">Sounds</string>
           <string name="Source"><![CDATA[--!strict
@@ -346,11 +401,11 @@ return Sounds
       </Item>
     </Item>
   </Item>
-  <Item class="ServerScriptService" referent="8">
+  <Item class="ServerScriptService" referent="9">
     <Properties>
       <string name="Name">ServerScriptService</string>
     </Properties>
-    <Item class="Script" referent="9">
+    <Item class="Script" referent="10">
       <Properties>
         <string name="Name">Server</string>
         <token name="RunContext">0</token>
@@ -374,6 +429,7 @@ local Doors = require(script.Doors)
 local Session = require(script.Session)
 local Story = require(script.Story)
 local Progress = require(script.Progress)
+local Passes = require(script.Passes)
 
 Players.CharacterAutoLoads = false
 
@@ -411,6 +467,9 @@ local function teardown()
 		session:Destroy()
 		session = nil
 	end
+	if activePlayer then
+		Passes.ClearInvisible(activePlayer)
+	end
 	running = false
 	Interaction.Clear()
 	Director.CancelAll()
@@ -431,6 +490,7 @@ local function startStory(player: Player)
 		return
 	end
 	running = true
+	Passes.ResetNight(player)
 	local s = Session.new(player, refs)
 	session = s
 	s:Spawn(function()
@@ -454,14 +514,18 @@ local function restart(player: Player)
 	showMenu(player)
 end
 
-Players.PlayerAdded:Connect(function(player: Player)
-	if activePlayer and activePlayer.Parent then
+local function onPlayerAdded(player: Player)
+	if activePlayer and activePlayer.Parent and activePlayer ~= player then
 		player:Kick("TOLD IN THE DARK is a single-player story. Please join a new server.")
 		return
+	end
+	if activePlayer == player then
+		return -- already set up
 	end
 	activePlayer = player
 	resetAttributes(player)
 	Progress.Load(player)
+	Passes.Load(player)
 	player.CharacterAdded:Connect(function(character)
 		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
 		humanoid.BreakJointsOnDeath = false
@@ -473,9 +537,12 @@ Players.PlayerAdded:Connect(function(player: Player)
 	task.delay(1, function()
 		if player.Parent and not running then
 			showMenu(player)
+			Passes.Push(player)
 		end
 	end)
-end)
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	if player == activePlayer then
@@ -498,6 +565,7 @@ Remotes.Get("MenuAction").OnServerEvent:Connect(function(player: Player, action:
 		if not running then
 			showMenu(player)
 		end
+		Passes.Push(player)
 	elseif action == "Flashlight" then
 		if session then
 			session.FlashlightOn = value == true
@@ -509,19 +577,31 @@ Remotes.Get("MenuAction").OnServerEvent:Connect(function(player: Player, action:
 	end
 end)
 
+-- Game pass perks used during play (buying them is done from the client).
+Remotes.Get("PassAction").OnServerEvent:Connect(function(player: Player, action: any)
+	if player ~= activePlayer then
+		return
+	end
+	if action == "Vanish" then
+		-- Only while the night is actually being played, not in menus or cutscenes.
+		local s = session
+		if not (running and s and s.Alive and not s.Ended) or player:GetAttribute("Frozen") == true then
+			return
+		end
+		local ok, why = Passes.TryVanish(player)
+		if not ok and why == "Cooldown" then
+			Director.Send(player, "Notify", { Text = "Unseen is still recharging" })
+		end
+	end
+end)
+
 -- Studio "Play" can start before PlayerAdded is connected.
 for _, player in Players:GetPlayers() do
-	task.spawn(function()
-		if not activePlayer then
-			activePlayer = player
-			player:LoadCharacter()
-			showMenu(player)
-		end
-	end)
+	task.spawn(onPlayerAdded, player)
 end
 ]]></string>
       </Properties>
-      <Item class="ModuleScript" referent="10">
+      <Item class="ModuleScript" referent="11">
         <Properties>
           <string name="Name">Atmosphere</string>
           <string name="Source"><![CDATA[--!strict
@@ -652,7 +732,7 @@ return Atmosphere
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="11">
+      <Item class="ModuleScript" referent="12">
         <Properties>
           <string name="Name">Audio</string>
           <string name="Source"><![CDATA[--!strict
@@ -735,7 +815,7 @@ return Audio
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="12">
+      <Item class="ModuleScript" referent="13">
         <Properties>
           <string name="Name">Director</string>
           <string name="Source"><![CDATA[--!strict
@@ -832,7 +912,7 @@ return Director
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="13">
+      <Item class="ModuleScript" referent="14">
         <Properties>
           <string name="Name">Doors</string>
           <string name="Source"><![CDATA[--!strict
@@ -1135,7 +1215,7 @@ return Doors
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="14">
+      <Item class="ModuleScript" referent="15">
         <Properties>
           <string name="Name">Hiding</string>
           <string name="Source"><![CDATA[--!strict
@@ -1236,7 +1316,7 @@ return Hiding
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="15">
+      <Item class="ModuleScript" referent="16">
         <Properties>
           <string name="Name">Interaction</string>
           <string name="Source"><![CDATA[--!strict
@@ -1358,7 +1438,7 @@ return Interaction
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="16">
+      <Item class="ModuleScript" referent="17">
         <Properties>
           <string name="Name">Map</string>
           <string name="Source"><![CDATA[--!strict
@@ -1369,6 +1449,7 @@ local House = require(script.House)
 local HouseDetail = require(script.HouseDetail)
 local Outdoor = require(script.Outdoor)
 local Terrain = require(script.Terrain)
+local Meshes = require(script.Meshes)
 local Nature = require(script.Nature)
 local Props = require(script.Props)
 local Build = require(script.Build)
@@ -1505,6 +1586,7 @@ function Map.Build(): { [string]: any }
 		old:Destroy()
 	end
 	Doors.Clear()
+	Meshes.Load()
 	Terrain.Build()
 	buildScenery()
 
@@ -1548,7 +1630,7 @@ end
 return Map
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="17">
+        <Item class="ModuleScript" referent="18">
           <Properties>
             <string name="Name">Build</string>
             <string name="Source"><![CDATA[--!strict
@@ -1817,7 +1899,7 @@ return Build
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="18">
+        <Item class="ModuleScript" referent="19">
           <Properties>
             <string name="Name">House</string>
             <string name="Source"><![CDATA[--!strict
@@ -2138,7 +2220,7 @@ return House
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="19">
+        <Item class="ModuleScript" referent="20">
           <Properties>
             <string name="Name">HouseDetail</string>
             <string name="Source"><![CDATA[--!strict
@@ -2688,7 +2770,241 @@ return HouseDetail
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="20">
+        <Item class="ModuleScript" referent="21">
+          <Properties>
+            <string name="Name">MeshManifest</string>
+            <string name="Source"><![CDATA[--!strict
+-- GENERATED by tools/assetgen/build.py: do not edit by hand, re-run the script instead.
+-- What the game needs to place each imported mesh (see Map/Meshes.luau):
+--   Size      the mesh's bounding box, in studs, as authored
+--   Anchor    the point that goes on the ground, relative to the bounding box centre
+--   Colliders invisible shapes added for collisions, relative to the anchor
+
+export type Collider = { Shape: string, Size: Vector3, Offset: Vector3 }
+export type Entry = { Kind: string, Size: Vector3, Anchor: Vector3, Material: Enum.Material, Triangles: number, Colliders: { Collider } }
+
+local Meshes: { [string]: Entry } = {
+	Pine1 = { Kind = "Pine", Size = Vector3.new(10.121, 31.506, 9.945), Anchor = Vector3.new(-0.381, -14.247, 0.213), Material = Enum.Material.Fabric, Triangles = 679, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.500, 13.500, 1.500), Offset = Vector3.new(0.000, 5.250, 0.000) } } },
+	Pine2 = { Kind = "Pine", Size = Vector3.new(10.911, 27.505, 10.506), Anchor = Vector3.new(0.193, -12.248, -0.085), Material = Enum.Material.Fabric, Triangles = 595, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.300, 11.700, 1.300), Offset = Vector3.new(0.000, 4.350, 0.000) } } },
+	Pine3 = { Kind = "Pine", Size = Vector3.new(10.674, 34.517, 10.223), Anchor = Vector3.new(0.183, -15.741, -0.190), Material = Enum.Material.Fabric, Triangles = 1103, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.650, 14.850, 1.650), Offset = Vector3.new(0.000, 5.925, 0.000) } } },
+	Autumn1 = { Kind = "Autumn", Size = Vector3.new(19.919, 22.225, 21.242), Anchor = Vector3.new(0.478, -9.463, -1.953), Material = Enum.Material.Fabric, Triangles = 3340, Colliders = { { Shape = "Cylinder", Size = Vector3.new(2.000, 10.560, 2.000), Offset = Vector3.new(0.000, 3.780, 0.000) } } },
+	Autumn2 = { Kind = "Autumn", Size = Vector3.new(24.168, 24.446, 20.395), Anchor = Vector3.new(0.189, -10.654, 0.745), Material = Enum.Material.Fabric, Triangles = 3670, Colliders = { { Shape = "Cylinder", Size = Vector3.new(2.182, 11.520, 2.182), Offset = Vector3.new(0.000, 4.260, 0.000) } } },
+	Autumn3 = { Kind = "Autumn", Size = Vector3.new(17.806, 22.128, 18.399), Anchor = Vector3.new(-0.491, -9.424, 0.044), Material = Enum.Material.Fabric, Triangles = 3192, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.909, 10.080, 1.909), Offset = Vector3.new(0.000, 3.540, 0.000) } } },
+	AutumnBare1 = { Kind = "AutumnBare", Size = Vector3.new(17.141, 18.578, 15.423), Anchor = Vector3.new(0.119, -7.705, -0.503), Material = Enum.Material.Fabric, Triangles = 3394, Colliders = { { Shape = "Cylinder", Size = Vector3.new(2.000, 10.560, 2.000), Offset = Vector3.new(0.000, 3.780, 0.000) } } },
+	FrontOak = { Kind = "FrontOak", Size = Vector3.new(26.754, 28.437, 20.558), Anchor = Vector3.new(-0.980, -12.673, 2.743), Material = Enum.Material.Fabric, Triangles = 3708, Colliders = { { Shape = "Cylinder", Size = Vector3.new(3.300, 16.000, 3.300), Offset = Vector3.new(0.000, 6.500, 0.000) } } },
+	Dead1 = { Kind = "Dead", Size = Vector3.new(7.077, 18.610, 9.597), Anchor = Vector3.new(-0.628, -7.787, 1.733), Material = Enum.Material.Fabric, Triangles = 920, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.500, 12.000, 1.500), Offset = Vector3.new(0.000, 4.500, 0.000) } } },
+	Dead2 = { Kind = "Dead", Size = Vector3.new(11.098, 20.333, 9.781), Anchor = Vector3.new(0.324, -8.637, -0.870), Material = Enum.Material.Fabric, Triangles = 1260, Colliders = { { Shape = "Cylinder", Size = Vector3.new(1.650, 13.200, 1.650), Offset = Vector3.new(0.000, 5.100, 0.000) } } },
+	Bush1 = { Kind = "Bush", Size = Vector3.new(5.221, 3.205, 4.693), Anchor = Vector3.new(-0.078, -0.431, -0.002), Material = Enum.Material.Fabric, Triangles = 800, Colliders = {  } },
+	Bush2 = { Kind = "Bush", Size = Vector3.new(4.322, 2.843, 3.778), Anchor = Vector3.new(-0.023, -0.584, -0.138), Material = Enum.Material.Fabric, Triangles = 720, Colliders = {  } },
+	BushRed = { Kind = "Bush", Size = Vector3.new(4.739, 2.531, 4.209), Anchor = Vector3.new(-0.071, -0.382, -0.282), Material = Enum.Material.Fabric, Triangles = 800, Colliders = {  } },
+	Rock1 = { Kind = "Rock", Size = Vector3.new(2.701, 1.413, 2.643), Anchor = Vector3.new(0.000, -0.452, 0.000), Material = Enum.Material.Slate, Triangles = 320, Colliders = { { Shape = "Box", Size = Vector3.new(2.296, 1.130, 2.246), Offset = Vector3.new(0.000, 0.452, 0.000) } } },
+	Rock2 = { Kind = "Rock", Size = Vector3.new(2.723, 0.787, 3.161), Anchor = Vector3.new(0.000, -0.252, 0.000), Material = Enum.Material.Slate, Triangles = 320, Colliders = { { Shape = "Box", Size = Vector3.new(2.314, 0.630, 2.686), Offset = Vector3.new(0.000, 0.252, 0.000) } } },
+	Rock3 = { Kind = "Rock", Size = Vector3.new(2.447, 1.009, 2.085), Anchor = Vector3.new(0.000, -0.323, 0.000), Material = Enum.Material.Slate, Triangles = 960, Colliders = { { Shape = "Box", Size = Vector3.new(2.080, 0.807, 1.773), Offset = Vector3.new(0.000, 0.323, 0.000) } } },
+	Pumpkin1 = { Kind = "Pumpkin", Size = Vector3.new(1.000, 0.855, 0.951), Anchor = Vector3.new(0.000, -0.397, 0.000), Material = Enum.Material.SmoothPlastic, Triangles = 918, Colliders = { { Shape = "Box", Size = Vector3.new(0.880, 0.780, 0.880), Offset = Vector3.new(0.000, 0.360, 0.000) } } },
+	Pumpkin2 = { Kind = "Pumpkin", Size = Vector3.new(0.976, 1.022, 0.987), Anchor = Vector3.new(-0.012, -0.481, 0.000), Material = Enum.Material.SmoothPlastic, Triangles = 918, Colliders = { { Shape = "Box", Size = Vector3.new(0.880, 0.950, 0.880), Offset = Vector3.new(0.000, 0.445, 0.000) } } },
+	CornRow1 = { Kind = "CornRow", Size = Vector3.new(5.041, 9.060, 9.864), Anchor = Vector3.new(-0.141, -4.227, -0.480), Material = Enum.Material.Fabric, Triangles = 1208, Colliders = {  } },
+	CornRow2 = { Kind = "CornRow", Size = Vector3.new(5.402, 8.915, 9.706), Anchor = Vector3.new(0.396, -4.138, -0.627), Material = Enum.Material.Fabric, Triangles = 1208, Colliders = {  } },
+	CornRow3 = { Kind = "CornRow", Size = Vector3.new(5.110, 8.608, 10.093), Anchor = Vector3.new(0.533, -3.670, 0.249), Material = Enum.Material.Fabric, Triangles = 953, Colliders = {  } },
+	Scarecrow = { Kind = "Scarecrow", Size = Vector3.new(6.540, 10.199, 2.762), Anchor = Vector3.new(0.041, -4.099, 0.039), Material = Enum.Material.Fabric, Triangles = 2378, Colliders = { { Shape = "Box", Size = Vector3.new(0.450, 9.300, 0.450), Offset = Vector3.new(0.000, 3.650, 0.000) }, { Shape = "Box", Size = Vector3.new(2.000, 2.900, 1.000), Offset = Vector3.new(0.000, 5.100, 0.000) } } },
+}
+
+return {
+	Library = "WrenfieldMeshes",
+	Meshes = Meshes,
+}
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="22">
+          <Properties>
+            <string name="Name">Meshes</string>
+            <string name="Source"><![CDATA[--!strict
+-- The imported 3D models: trees, bushes, rocks, pumpkins, corn and the scarecrow, made by
+-- tools/assetgen and imported into the place as one Model called "WrenfieldMeshes"
+-- (see assets/README.md).
+--
+-- Every scenery builder asks Meshes.Has() first and falls back to its part-built version
+-- when the meshes aren't in the place, so the game looks rougher without them but plays
+-- exactly the same.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+
+local Build = require(script.Parent.Build)
+local Manifest = require(script.Parent.MeshManifest)
+
+local Meshes = {}
+
+local library: { [string]: MeshPart } = {}
+local byKind: { [string]: { string } } = {}
+local loaded = false
+
+-- Is the imported part the same shape as the generated mesh, at any uniform scale?
+-- An import with the wrong "up" axis swaps two of the sizes and fails this.
+local function sameShape(part: MeshPart, size: Vector3): boolean
+	local r = part.Size / size
+	local mean = (r.X + r.Y + r.Z) / 3
+	if mean <= 0 then
+		return false
+	end
+	local spread = math.max(math.abs(r.X - mean), math.abs(r.Y - mean), math.abs(r.Z - mean))
+	return spread / mean < 0.08
+end
+
+local function findLibrary(): Instance?
+	for _, container in { ServerStorage, workspace, ReplicatedStorage } :: { Instance } do
+		local found = container:FindFirstChild(Manifest.Library)
+		if found then
+			return found
+		end
+	end
+	return nil
+end
+
+-- Finds the imported meshes. Call once, before building the scenery.
+function Meshes.Load()
+	if loaded then
+		return
+	end
+	loaded = true
+	local source = findLibrary()
+	if not source then
+		print("[Meshes] WrenfieldMeshes isn't in the place; using the part-built scenery. See assets/README.md.")
+		return
+	end
+	-- Keep the originals out of sight (Studio's importer drops them in the Workspace).
+	source.Parent = ServerStorage
+
+	local wrongShape = {}
+	for _, d in source:GetDescendants() do
+		if d:IsA("MeshPart") then
+			-- The importer names parts after the objects in the file; some versions wrap each
+			-- part in a Model of that name instead.
+			local name = d.Name
+			local parent = d.Parent
+			if not Manifest.Meshes[name] and parent and Manifest.Meshes[parent.Name] then
+				name = parent.Name
+			end
+			local entry = Manifest.Meshes[name]
+			if entry and not library[name] then
+				if sameShape(d, entry.Size) then
+					library[name] = d
+					byKind[entry.Kind] = byKind[entry.Kind] or {}
+					table.insert(byKind[entry.Kind], name)
+				else
+					table.insert(wrongShape, name)
+				end
+			end
+		end
+	end
+	for _, list in byKind do
+		table.sort(list)
+	end
+
+	local missing = {}
+	for name in Manifest.Meshes do
+		if not library[name] and not table.find(wrongShape, name) then
+			table.insert(missing, name)
+		end
+	end
+	if #wrongShape > 0 then
+		warn(
+			"[Meshes] These imported meshes have the wrong proportions (probably imported with the wrong up axis), so the part-built versions are used instead: "
+				.. table.concat(wrongShape, ", ")
+		)
+	end
+	if #missing > 0 then
+		warn("[Meshes] Not found in WrenfieldMeshes, using the part-built versions: " .. table.concat(missing, ", "))
+	end
+end
+
+function Meshes.Has(name: string): boolean
+	return library[name] ~= nil
+end
+
+-- Names of the imported meshes of one kind ("Pine", "Rock", ...), or an empty list.
+function Meshes.Variants(kind: string): { string }
+	return byKind[kind] or {}
+end
+
+-- A random imported mesh of one kind, or nil.
+function Meshes.Pick(kind: string, rng: Random): string?
+	local list = byKind[kind]
+	if not list or #list == 0 then
+		return nil
+	end
+	return list[rng:NextInteger(1, #list)]
+end
+
+export type PlaceOptions = {
+	Scale: number?,
+	Shadow: boolean?, -- default true
+	Collide: boolean?, -- add the manifest's invisible colliders (default true)
+	Name: string?,
+}
+
+-- Puts a copy of mesh `name` into `parent` with its anchor (the foot of the trunk, the bottom
+-- of the pumpkin, ...) at `at`. Returns the Model and its MeshPart, or nil if the mesh isn't
+-- imported.
+function Meshes.Place(name: string, parent: Instance, at: CFrame, options: PlaceOptions?): (Model?, MeshPart?)
+	local source = library[name]
+	local entry = Manifest.Meshes[name]
+	if not source or not entry then
+		return nil, nil
+	end
+	local o: PlaceOptions = options or {}
+	local s = o.Scale or 1
+	local model = Instance.new("Model")
+	model.Name = o.Name or name
+
+	local part = source:Clone()
+	part.Name = "Mesh"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = o.Shadow ~= false
+	part.Material = entry.Material
+	part.Size = entry.Size * s
+	part.CFrame = at * CFrame.new(-entry.Anchor * s)
+	part.Parent = model
+	model.PrimaryPart = part
+
+	if o.Collide ~= false then
+		for _, c in entry.Colliders do
+			local centre = at:PointToWorldSpace(c.Offset * s)
+			local size = c.Size * s
+			local collider = if c.Shape == "Cylinder"
+				then Build.Part({
+					Name = "Collider",
+					Shape = Enum.PartType.Cylinder,
+					Size = Vector3.new(size.Y, size.X, size.Z),
+					CFrame = (at.Rotation + centre) * CFrame.Angles(0, 0, math.rad(90)),
+					Transparency = 1,
+					CastShadow = false,
+					Parent = model,
+				})
+				else Build.Part({
+					Name = "Collider",
+					Size = size,
+					CFrame = at.Rotation + centre,
+					Transparency = 1,
+					CastShadow = false,
+					Parent = model,
+				})
+			collider.CanTouch = false
+		end
+	end
+
+	model.Parent = parent
+	return model, part
+end
+
+return Meshes
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="23">
           <Properties>
             <string name="Name">Nature</string>
             <string name="Source"><![CDATA[--!strict
@@ -2699,9 +3015,13 @@ return HouseDetail
 --   * no trees in the farmyard, on the stalker's routes, or between the house and the road
 --     (you have to be able to see the truck at the end of the driveway from the windows);
 --   * nothing solid in the line from the chicken coop to the figure in the trees (Chapter 1).
+--
+-- Each tree, bush and corn row uses the imported mesh models when the place has them
+-- (see Meshes.luau) and falls back to plain parts when it doesn't.
 
 local Build = require(script.Parent.Build)
 local Terrain = require(script.Parent.Terrain)
+local Meshes = require(script.Parent.Meshes)
 
 local Nature = {}
 
@@ -2727,10 +3047,25 @@ local function leafProps(parent: Instance, colour: Color3, material: Enum.Materi
 	return { Name = "Leaves", Color = colour, Material = material, CanCollide = false, Parent = parent }
 end
 
+-- Puts a random imported mesh of `kind` at `base`, turned at random. False if there are none.
+local function meshAt(kind: string, parent: Instance, base: Vector3, rng: Random, scale: number, shadow: boolean?): boolean
+	local name = Meshes.Pick(kind, rng)
+	if not name then
+		return false
+	end
+	local at = CFrame.new(base) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+	Meshes.Place(name, parent, at, { Scale = scale, Shadow = shadow })
+	return true
+end
+
 -- Tree models -----------------------------------------------------------------------------------
 
 -- Tiered evergreen. `detail` false gives a cheap 3-part version for the far treeline.
 function Nature.Pine(parent: Instance, base: Vector3, rng: Random, detail: boolean)
+	-- Far-off trees skip their shadows: nobody gets close enough to see them.
+	if meshAt("Pine", parent, base, rng, rng:NextNumber(0.72, 1.08), detail) then
+		return
+	end
 	local height = rng:NextNumber(20, 34)
 	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, height * 0.55, 0), rng:NextNumber(1.1, 1.7), trunkProps(parent, BARK))
 	local layers = if detail then 4 else 2
@@ -2759,6 +3094,10 @@ end
 
 -- Broadleaf tree in autumn colour. Some are half bare.
 function Nature.Autumn(parent: Instance, base: Vector3, rng: Random, scale: number?)
+	local kind = if rng:NextNumber() < 0.22 and #Meshes.Variants("AutumnBare") > 0 then "AutumnBare" else "Autumn"
+	if meshAt(kind, parent, base, rng, rng:NextNumber(0.85, 1.2) * (scale or 1)) then
+		return
+	end
 	local height = rng:NextNumber(18, 28) * (scale or 1)
 	local top = base + Vector3.new(0, height * 0.62, 0)
 	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1.3, 2) * (scale or 1), trunkProps(parent, BARK))
@@ -2784,6 +3123,9 @@ end
 
 -- Leafless, grey, crooked. The spooky ones.
 function Nature.Dead(parent: Instance, base: Vector3, rng: Random)
+	if meshAt("Dead", parent, base, rng, rng:NextNumber(0.85, 1.25)) then
+		return
+	end
 	local height = rng:NextNumber(14, 24)
 	local top = base + Vector3.new(rng:NextNumber(-1, 1), height * 0.8, rng:NextNumber(-1, 1))
 	Build.Rod(base - Vector3.new(0, 1.5, 0), top, rng:NextNumber(1, 1.6), trunkProps(parent, DEAD_BARK))
@@ -2801,6 +3143,24 @@ function Nature.Dead(parent: Instance, base: Vector3, rng: Random)
 end
 
 function Nature.Bush(parent: Instance, base: Vector3, rng: Random, colour: Color3?)
+	-- A colour asked for means a red one; otherwise one of the green/brown ones.
+	local name: string? = nil
+	if colour then
+		name = if Meshes.Has("BushRed") then "BushRed" else nil
+	else
+		local greens = {}
+		for _, n in Meshes.Variants("Bush") do
+			if n ~= "BushRed" then
+				table.insert(greens, n)
+			end
+		end
+		name = if #greens > 0 then greens[rng:NextInteger(1, #greens)] else nil
+	end
+	if name then
+		local at = CFrame.new(base) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		Meshes.Place(name, parent, at, { Scale = rng:NextNumber(0.8, 1.3) })
+		return
+	end
 	local c = colour or Color3.fromRGB(52, 64, 40)
 	for _ = 1, rng:NextInteger(2, 3) do
 		local d = rng:NextNumber(2.2, 3.6)
@@ -2810,8 +3170,7 @@ function Nature.Bush(parent: Instance, base: Vector3, rng: Random, colour: Color
 end
 
 -- The big oak in the front yard, with a tire swing that creaks in the wind.
-local function frontOak(parent: Instance, base: Vector3)
-	local oak = Build.Model("FrontOak", parent)
+local function oakParts(oak: Model, base: Vector3)
 	local rng = Random.new(31)
 	local bark = trunkProps(oak, Color3.fromRGB(58, 44, 34))
 	Build.Rod(base - Vector3.new(0, 1.5, 0), base + Vector3.new(0, 14, 0), 3.2, bark)
@@ -2830,6 +3189,14 @@ local function frontOak(parent: Instance, base: Vector3)
 		Build.Ball(tip + Vector3.new(0, 1.5, 0), rng:NextNumber(9, 11.5), leafProps(oak, colour, M.LeafyGrass))
 	end
 	Build.Ball(base + Vector3.new(1, 19, -1), 11, leafProps(oak, AUTUMN[2], M.LeafyGrass))
+end
+
+local function frontOak(parent: Instance, base: Vector3)
+	local oak = Build.Model("FrontOak", parent)
+	-- The mesh's swing branch is built to pass through the rope's top (see tools/assetgen).
+	if not Meshes.Place("FrontOak", oak, CFrame.new(base), { Name = "Tree" }) then
+		oakParts(oak, base)
+	end
 
 	-- Tire swing hanging off the first branch.
 	local anchor = base + Vector3.new(6.3, 13.85, 0.7)
@@ -2997,9 +3364,41 @@ end
 Nature.Cornfield = { Min = Vector2.new(98, -137), Max = Vector2.new(150, -65) }
 Nature.ScarecrowSpot = Vector2.new(99.6, -68.5)
 
+-- Rows of corn made from the CornRow meshes: each is a 9.2-stud length of one row.
+local function meshCornfield(folder: Instance, rng: Random): boolean
+	local variants = Meshes.Variants("CornRow")
+	if #variants == 0 then
+		return false
+	end
+	local field = Nature.Cornfield
+	local length = field.Max.Y - field.Min.Y
+	local count = math.max(1, math.floor(length / 9.2 + 0.5))
+	local segment = length / count
+	local x = field.Min.X
+	while x <= field.Max.X do
+		for i = 0, count - 1 do
+			local z = field.Min.Y + (i + 0.5) * segment
+			local centre = Vector2.new(x + rng:NextNumber(-0.25, 0.25), z)
+			-- A clearing round the scarecrow, and the odd gap where a stretch has died off.
+			local nearScarecrow = math.abs(centre.X - Nature.ScarecrowSpot.X) < 2.4 and math.abs(z - Nature.ScarecrowSpot.Y) < segment / 2 + 1.8
+			if not nearScarecrow and rng:NextNumber() > 0.03 then
+				local name = variants[rng:NextInteger(1, #variants)]
+				local flip = if rng:NextNumber() < 0.5 then 0 else math.pi
+				local at = CFrame.new(centre.X, 0, centre.Y) * CFrame.Angles(0, flip, 0)
+				Meshes.Place(name, folder, at, { Scale = segment / 9.2 * rng:NextNumber(0.97, 1.05), Shadow = false, Collide = false })
+			end
+		end
+		x += 3.2
+	end
+	return true
+end
+
 local function buildCornfield(parent: Instance)
 	local folder = Build.Folder("Cornfield", parent)
 	local rng = Random.new(2006)
+	if meshCornfield(folder, rng) then
+		return
+	end
 	local field = Nature.Cornfield
 	local stalk = { Color3.fromRGB(172, 150, 98), Color3.fromRGB(140, 118, 76) }
 	local x = field.Min.X
@@ -3073,19 +3472,59 @@ local function buildPondEdge(parent: Instance)
 	end
 end
 
+-- Rocks ----------------------------------------------------------------------------------------
+
+-- Boulders and stones. Mesh-only: the part-built scenery never had them.
+local function buildRocks(parent: Instance)
+	if #Meshes.Variants("Rock") == 0 then
+		return
+	end
+	local folder = Build.Folder("Rocks", parent)
+	local rng = Random.new(1717)
+	local function rock(p: Vector2, scale: number)
+		local name = Meshes.Pick("Rock", rng) :: string
+		local at = CFrame.new(ground(p) - Vector3.new(0, 0.12 * scale, 0)) * CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		Meshes.Place(name, folder, at, { Scale = scale })
+	end
+	local W = Terrain.Woods
+	for _, p in scatter({ W.North, W.West, W.East }, 70, 5, rng, woodsSpot) do
+		rock(p, rng:NextNumber(0.5, 1.6))
+	end
+	-- A few round the pond, clear of the dock on the east bank.
+	local c, r = Terrain.Pond.Center, Terrain.Pond.Radius
+	for _ = 1, 9 do
+		local a = rng:NextNumber(0.6, math.pi * 2 - 0.6)
+		rock(c + Vector2.new(math.cos(a), math.sin(a)) * (r + rng:NextNumber(2.5, 5)), rng:NextNumber(0.4, 1))
+	end
+	-- Bigger ones out past the fence.
+	local b = Terrain.Bounds
+	local margin = 80
+	local outside = {
+		{ Min = Vector2.new(b.Min.X - margin, b.Max.Y + 4), Max = Vector2.new(b.Max.X + margin, b.Max.Y + margin) },
+		{ Min = Vector2.new(b.Min.X - margin, b.Min.Y - margin), Max = Vector2.new(b.Min.X - 4, b.Max.Y + 4) },
+		{ Min = Vector2.new(b.Max.X + 4, b.Min.Y - margin), Max = Vector2.new(b.Max.X + margin, b.Max.Y + 4) },
+	}
+	for _, p in scatter(outside, 60, 10, rng, function()
+		return true
+	end) do
+		rock(p, rng:NextNumber(1, 2.6))
+	end
+end
+
 function Nature.Build(parent: Instance)
 	buildWoods(parent)
 	buildFarTreeline(parent)
 	buildYardTrees(parent)
 	buildCornfield(parent)
 	buildPondEdge(parent)
+	buildRocks(parent)
 end
 
 return Nature
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="21">
+        <Item class="ModuleScript" referent="24">
           <Properties>
             <string name="Name">Outdoor</string>
             <string name="Source"><![CDATA[--!strict
@@ -3096,6 +3535,7 @@ return Nature
 local ServerStorage = game:GetService("ServerStorage")
 
 local Build = require(script.Parent.Build)
+local Meshes = require(script.Parent.Meshes)
 local Vehicles = require(script.Parent.Vehicles)
 local Terrain = require(script.Parent.Terrain)
 local Doors = require(script.Parent.Parent.Doors)
@@ -3144,7 +3584,41 @@ local function railing(parent: Instance, a: Vector3, b: Vector3)
 	end
 end
 
+local GLOW = Color3.fromRGB(255, 150, 60)
+
+-- A pumpkin from the imported meshes. Carved ones face -Z (out to the yard).
+local function meshPumpkin(parent: Instance, at: Vector3, diameter: number, carved: boolean?): boolean
+	local name = if carved or diameter < 1.1 then "Pumpkin1" else "Pumpkin2"
+	if not Meshes.Has(name) then
+		return false
+	end
+	local yaw = if carved then 0 else (at.X * 7.3 + at.Z * 3.1) % (math.pi * 2)
+	local _, mesh = Meshes.Place(name, parent, CFrame.new(at) * CFrame.Angles(0, yaw, 0), { Scale = diameter, Name = "Pumpkin" })
+	if not mesh or not carved then
+		return true
+	end
+	-- The face sits on the rind: work out how far forward the surface is at each feature.
+	local half = mesh.Size / 2
+	local centre = mesh.Position
+	local function onSurface(x: number, y: number): CFrame
+		local k = 1 - (x / half.X) ^ 2 - (y / half.Y) ^ 2
+		local depth = half.Z * math.sqrt(math.max(k, 0.05)) * 0.98
+		return CFrame.new(centre) * CFrame.new(x, y, -depth)
+	end
+	local s = diameter / 1.2
+	for _, side in { -1, 1 } do
+		box(parent, "Eye", Vector3.new(0.28, 0.28, 0.06) * s, onSurface(side * 0.26 * s, 0.14 * s) * CFrame.Angles(0, 0, math.rad(45)), GLOW, M.Neon, { CanQuery = false })
+	end
+	box(parent, "Grin", Vector3.new(0.6, 0.13, 0.06) * s, onSurface(0, -0.16 * s), GLOW, M.Neon, { CanQuery = false })
+	local candle = Build.PointLight(mesh, 7, 0.7, Color3.fromRGB(255, 150, 70), false)
+	candle.Name = "Candle"
+	return true
+end
+
 local function pumpkin(parent: Instance, at: Vector3, diameter: number, carved: boolean?)
+	if meshPumpkin(parent, at, diameter, carved) then
+		return
+	end
 	local ball = Build.Ball(at + Vector3.new(0, diameter / 2 - 0.05, 0), diameter, look(parent, "Pumpkin", Color3.fromRGB(214, 110, 30), M.SmoothPlastic))
 	box(parent, "Stem", Vector3.new(0.15, 0.3, 0.15), CFrame.new(at + Vector3.new(0, diameter - 0.05, 0)) * CFrame.Angles(0, 0, 0.2), Color3.fromRGB(80, 90, 40), M.Wood)
 	if carved then
@@ -3568,7 +4042,7 @@ return Outdoor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="22">
+        <Item class="ModuleScript" referent="25">
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
@@ -3579,6 +4053,7 @@ return Outdoor
 local Build = require(script.Parent.Build)
 local Nature = require(script.Parent.Nature)
 local Terrain = require(script.Parent.Terrain)
+local Meshes = require(script.Parent.Meshes)
 
 local Props = {}
 
@@ -3788,6 +4263,10 @@ local function roundBale(parent: Instance, x: number, z: number, yaw: number)
 end
 
 local function scarecrow(parent: Instance, base: CFrame)
+	-- The imported mesh when there is one (it faces -Z, like this part-built one).
+	if Meshes.Place("Scarecrow", parent, base) then
+		return
+	end
 	local model = Build.Model("Scarecrow", parent)
 	local function at(x: number, y: number, z: number): CFrame
 		return base * CFrame.new(x, y, z)
@@ -4014,7 +4493,7 @@ return Props
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="23">
+        <Item class="ModuleScript" referent="26">
           <Properties>
             <string name="Name">Terrain</string>
             <string name="Source"><![CDATA[--!strict
@@ -4026,6 +4505,10 @@ return Props
 -- The farmyard itself stays dead flat so doors, NPC routes and props all sit at y = 0.
 --
 -- Terrain is built once per server (it never changes during the story).
+--
+-- If the place already holds the imported landscape (assets/terrain, see assets/README.md),
+-- that is kept instead: the farm is flattened to y = 0 and the paths, road and pond are painted
+-- on top, exactly as in the built-in terrain.
 
 local Terrain = {}
 
@@ -4108,8 +4591,24 @@ end
 
 Terrain.Mounds = generateMounds()
 
--- Height of the ground at (x, z). 0 everywhere except on mounds and hills.
+-- Set by Build() when the imported landscape is in use.
+Terrain.Imported = false
+
+local groundParams = RaycastParams.new()
+groundParams.FilterType = Enum.RaycastFilterType.Include
+groundParams.FilterDescendantsInstances = { workspace.Terrain }
+groundParams.IgnoreWater = true
+
+local function surfaceAt(x: number, z: number): number?
+	local hit = workspace:Raycast(Vector3.new(x, 160, z), Vector3.new(0, -320, 0), groundParams)
+	return if hit then hit.Position.Y else nil
+end
+
+-- Height of the ground at (x, z). 0 on the farm; mounds, hills or the imported landscape elsewhere.
 function Terrain.Height(x: number, z: number): number
+	if Terrain.Imported then
+		return surfaceAt(x, z) or 0
+	end
 	local best = 0
 	local p = Vector2.new(x, z)
 	for _, m in Terrain.Mounds do
@@ -4124,48 +4623,89 @@ function Terrain.Height(x: number, z: number): number
 	return best
 end
 
+-- The imported landscape -----------------------------------------------------------------------
+
+-- Where assets/terrain/heightmap.png goes (Terrain Editor > Import): see assets/README.md.
+-- These must match tools/assetgen/terrain.py.
+local IMPORT = {
+	-- The north-west ridge is the highest point; if it shows up somewhere else the images
+	-- went in flipped.
+	Ridge = Vector2.new(-160, 285),
+	Flipped = { Vector2.new(-160, -285), Vector2.new(220, 285), Vector2.new(220, -285) },
+	-- Kept flat at grass level by the generator: the farm, the fields, the pond and the road.
+	Flat = {
+		{ Min = Vector2.new(-110, -170), Max = Vector2.new(170, -66) },
+		{ Min = Vector2.new(-72, -66), Max = Vector2.new(128, 76) },
+		{ Min = Vector2.new(28, 36), Max = Vector2.new(64, 98) },
+		{ Min = Vector2.new(-112, 10), Max = Vector2.new(-62, 66) },
+		{ Min = Vector2.new(-500, -178), Max = Vector2.new(560, -140) },
+	} :: { Rect },
+}
+
+-- Does the place hold the Wrenfield landscape, imported the right way round?
+local function hasImport(terrain: Terrain): boolean
+	local ok, cells = pcall(function()
+		return terrain:CountCells()
+	end)
+	if not ok or cells == 0 then
+		return false
+	end
+	if (surfaceAt(IMPORT.Ridge.X, IMPORT.Ridge.Y) or -math.huge) > 30 then
+		return true
+	end
+	for _, p in IMPORT.Flipped do
+		if (surfaceAt(p.X, p.Y) or -math.huge) > 30 then
+			warn(
+				"[Terrain] The imported landscape is flipped. Re-import it with the images in assets/terrain/flipped "
+					.. "(see assets/README.md). Using the built-in terrain for now."
+			)
+			return false
+		end
+	end
+	warn("[Terrain] The place has terrain that isn't the Wrenfield landscape (see assets/README.md). Replacing it with the built-in terrain.")
+	return false
+end
+
+-- Makes the farm dead flat at y = 0, keeping the materials the colormap painted.
+local function flattenFarm(terrain: Terrain)
+	for _, r in IMPORT.Flat do
+		local width, depth = r.Max.X - r.Min.X, r.Max.Y - r.Min.Y
+		local centre = (r.Min + r.Max) / 2
+		-- Nothing above ground level...
+		terrain:FillBlock(CFrame.new(centre.X, 48, centre.Y), Vector3.new(width, 96, depth), Enum.Material.Air)
+		-- ...and the layer just below it completely solid.
+		local region = Region3.new(Vector3.new(r.Min.X, -4, r.Min.Y), Vector3.new(r.Max.X, 0, r.Max.Y)):ExpandToGrid(4)
+		local materials: any, occupancy: any = terrain:ReadVoxels(region, 4)
+		local size: Vector3 = materials.Size
+		for x = 1, size.X do
+			for y = 1, size.Y do
+				for z = 1, size.Z do
+					local m = materials[x][y][z]
+					if m == Enum.Material.Air or m == Enum.Material.Water then
+						materials[x][y][z] = Enum.Material.Grass
+					end
+					occupancy[x][y][z] = 1
+				end
+			end
+		end
+		terrain:WriteVoxels(region, 4, materials, occupancy)
+	end
+end
+
+-- Building ------------------------------------------------------------------------------------
+
 local built = false
 
-function Terrain.Build()
-	if built then
-		return
-	end
-	built = true
-	local terrain = workspace.Terrain
+local function patch(terrain: Terrain, x: number, z: number, radius: number, material: Enum.Material)
+	terrain:FillCylinder(CFrame.new(x, -2, z), 4.1, radius, material)
+end
+
+-- Dirt paths, the road and the pond: the same whichever ground they're painted on.
+local function paintFarm(terrain: Terrain)
 	local M = Enum.Material
-	terrain:Clear()
-
-	-- Base slab: 20 studs thick so the pond can be dug out of it.
-	terrain:FillBlock(CFrame.new(30, -10, 0), Vector3.new(900, 20, 900), M.Grass)
-
-	-- Leaf litter under the woods, as overlapping round patches so the edges look natural.
-	local rng = Random.new(913)
-	local function patch(x: number, z: number, radius: number, material: Enum.Material)
-		terrain:FillCylinder(CFrame.new(x, -2, z), 4.1, radius, material)
-	end
-	for _, zone in Terrain.Woods do
-		local area = (zone.Max.X - zone.Min.X) * (zone.Max.Y - zone.Min.Y)
-		for _ = 1, math.floor(area / 260) do
-			patch(rng:NextNumber(zone.Min.X - 6, zone.Max.X + 6), rng:NextNumber(zone.Min.Y - 6, zone.Max.Y + 6), rng:NextNumber(8, 18), M.LeafyGrass)
-		end
-	end
-	-- Leaves outside the barriers too, under the far treeline.
-	for _ = 1, 140 do
-		local x = rng:NextNumber(-200, 260)
-		local z = rng:NextNumber(-250, 250)
-		if not rectContains(Terrain.Bounds, Vector2.new(x, z), -4) and math.abs(z - Terrain.RoadZ) > 16 then
-			patch(x, z, rng:NextNumber(12, 24), M.LeafyGrass)
-		end
-	end
 	-- Bare, trodden patches around the yard.
 	for _, spot in { { 48, -2, 6 }, { 38, 38, 5 }, { 56, 30, 7 }, { 32, -8, 4 }, { -50, -56, 5 }, { -6, 66, 4 }, { -58, -6, 4 } } do
-		patch(spot[1], spot[2], spot[3], M.Ground)
-	end
-
-	-- Rolling mounds and horizon hills.
-	for i, m in Terrain.Mounds do
-		local material = if m.Radius > 40 then M.Grass elseif i % 3 == 0 then M.Grass else M.LeafyGrass
-		terrain:FillBall(Vector3.new(m.Center.X, m.Top - m.Radius, m.Center.Y), m.Radius, material)
+		patch(terrain, spot[1], spot[2], spot[3], M.Ground)
 	end
 
 	-- Dirt: driveway, parking, footpaths and the tractor track to the cornfield.
@@ -4181,7 +4721,7 @@ function Terrain.Build()
 	strip(Vector3.new(42, 0, 28), Vector3.new(38, 0, 41), 3, M.Ground) -- yard to coop
 	strip(Vector3.new(58, 0, 2), Vector3.new(94, 0, -64), 6, M.Ground) -- tractor track
 	strip(Vector3.new(94, 0, -64), Vector3.new(94, 0, -140), 5, M.Ground) -- along the corn
-	patch(56, 30, 6, M.Mud) -- churned up in front of the barn doors
+	patch(terrain, 56, 30, 6, M.Mud) -- churned up in front of the barn doors
 
 	-- County road with gravel shoulders.
 	terrain:FillBlock(CFrame.new(30, -4, Terrain.RoadZ), Vector3.new(900, 8.2, 18), M.Ground)
@@ -4193,13 +4733,17 @@ function Terrain.Build()
 	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -2, 0)), 4.1, r + 4, M.Mud)
 	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -2.6, 0)), 5.4, r, M.Air)
 	terrain:FillCylinder(CFrame.new(pond + Vector3.new(0, -3.1, 0)), 4.4, r, M.Water)
+end
 
+local function colour(terrain: Terrain)
+	local M = Enum.Material
 	-- Autumn colours.
 	terrain:SetMaterialColor(M.Grass, Color3.fromRGB(88, 96, 56))
 	terrain:SetMaterialColor(M.LeafyGrass, Color3.fromRGB(116, 86, 52))
 	terrain:SetMaterialColor(M.Ground, Color3.fromRGB(92, 76, 60))
 	terrain:SetMaterialColor(M.Mud, Color3.fromRGB(70, 58, 46))
 	terrain:SetMaterialColor(M.Asphalt, Color3.fromRGB(54, 54, 56))
+	terrain:SetMaterialColor(M.Rock, Color3.fromRGB(104, 100, 94))
 	pcall(function()
 		terrain.Decoration = true
 		terrain.WaterColor = Color3.fromRGB(34, 44, 38)
@@ -4210,11 +4754,60 @@ function Terrain.Build()
 	end)
 end
 
+function Terrain.Build()
+	if built then
+		return
+	end
+	built = true
+	local terrain = workspace.Terrain
+	local M = Enum.Material
+
+	if hasImport(terrain) then
+		Terrain.Imported = true
+		flattenFarm(terrain)
+		paintFarm(terrain)
+		colour(terrain)
+		print("[Terrain] Using the imported Wrenfield landscape.")
+		return
+	end
+
+	terrain:Clear()
+
+	-- Base slab: 20 studs thick so the pond can be dug out of it.
+	terrain:FillBlock(CFrame.new(30, -10, 0), Vector3.new(900, 20, 900), M.Grass)
+
+	-- Leaf litter under the woods, as overlapping round patches so the edges look natural.
+	local rng = Random.new(913)
+	for _, zone in Terrain.Woods do
+		local area = (zone.Max.X - zone.Min.X) * (zone.Max.Y - zone.Min.Y)
+		for _ = 1, math.floor(area / 260) do
+			patch(terrain, rng:NextNumber(zone.Min.X - 6, zone.Max.X + 6), rng:NextNumber(zone.Min.Y - 6, zone.Max.Y + 6), rng:NextNumber(8, 18), M.LeafyGrass)
+		end
+	end
+	-- Leaves outside the barriers too, under the far treeline.
+	for _ = 1, 140 do
+		local x = rng:NextNumber(-200, 260)
+		local z = rng:NextNumber(-250, 250)
+		if not rectContains(Terrain.Bounds, Vector2.new(x, z), -4) and math.abs(z - Terrain.RoadZ) > 16 then
+			patch(terrain, x, z, rng:NextNumber(12, 24), M.LeafyGrass)
+		end
+	end
+
+	-- Rolling mounds and horizon hills.
+	for i, m in Terrain.Mounds do
+		local material = if m.Radius > 40 then M.Grass elseif i % 3 == 0 then M.Grass else M.LeafyGrass
+		terrain:FillBall(Vector3.new(m.Center.X, m.Top - m.Radius, m.Center.Y), m.Radius, material)
+	end
+
+	paintFarm(terrain)
+	colour(terrain)
+end
+
 return Terrain
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="24">
+        <Item class="ModuleScript" referent="27">
           <Properties>
             <string name="Name">Vehicles</string>
             <string name="Source"><![CDATA[--!strict
@@ -4406,7 +4999,7 @@ return Vehicles
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="25">
+        <Item class="ModuleScript" referent="28">
           <Properties>
             <string name="Name">Wardrobe</string>
             <string name="Source"><![CDATA[--!strict
@@ -4496,7 +5089,220 @@ return Wardrobe
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="26">
+      <Item class="ModuleScript" referent="29">
+        <Properties>
+          <string name="Name">Passes</string>
+          <string name="Source"><![CDATA[--!strict
+-- Game pass ownership, purchases, and what the passes do during a night: how many revives
+-- are left and the invisibility timer. The pass IDs live in shared/GamePasses.
+--
+-- Invisibility is two player attributes the rest of the game reads:
+--   Invisible  true while the stalker can't see the player (the Unseen pass, or the few
+--              seconds of grace after a revive)
+--   Vanished   true only while the Unseen pass is running (the client shows its timer)
+
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local GamePasses = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GamePasses"))
+local Director = require(script.Parent.Director)
+
+local Passes = {}
+
+type State = {
+	Owned: { [string]: boolean },
+	RevivesLeft: number,
+	VanishReadyAt: number,
+	InvisibleUntil: number,
+	VanishUntil: number,
+}
+
+local states: { [Player]: State } = {}
+
+local function now(): number
+	return workspace:GetServerTimeNow()
+end
+
+local function testMode(): boolean
+	return RunService:IsStudio() and GamePasses.StudioTestMode
+end
+
+-- Can players see and buy this pass at all?
+function Passes.Enabled(key: string): boolean
+	local pass = GamePasses.ByKey[key]
+	return pass ~= nil and (pass.Id ~= 0 or testMode())
+end
+
+function Passes.Owns(player: Player, key: string): boolean
+	if not Passes.Enabled(key) then
+		return false
+	end
+	if testMode() then
+		return true
+	end
+	local state = states[player]
+	return state ~= nil and state.Owned[key] == true
+end
+
+-- Sends the client everything its pass UI needs.
+function Passes.Push(player: Player)
+	local state = states[player]
+	if not state then
+		return
+	end
+	local list = {}
+	for _, pass in GamePasses.List do
+		if Passes.Enabled(pass.Key) then
+			table.insert(list, { Key = pass.Key, Id = pass.Id, Owned = Passes.Owns(player, pass.Key) })
+		end
+	end
+	Director.Send(player, "Passes", {
+		Passes = list,
+		RevivesLeft = state.RevivesLeft,
+		VanishReadyAt = state.VanishReadyAt,
+	})
+end
+
+-- Invisibility -------------------------------------------------------------------------------
+
+local function refreshAttributes(player: Player, state: State)
+	local t = now()
+	local invisible = t < state.InvisibleUntil
+	player:SetAttribute("Invisible", if invisible then true else nil)
+	player:SetAttribute("InvisibleUntil", if invisible then state.InvisibleUntil else nil)
+	player:SetAttribute("Vanished", if t < state.VanishUntil then true else nil)
+	player:SetAttribute("VanishUntil", if t < state.VanishUntil then state.VanishUntil else nil)
+end
+
+-- Makes the stalker unable to see the player for `seconds`. `fromPass` marks the Unseen pass
+-- (rather than a revive's grace period).
+function Passes.MakeInvisible(player: Player, seconds: number, fromPass: boolean)
+	local state = states[player]
+	if not state then
+		return
+	end
+	local untilTime = now() + seconds
+	state.InvisibleUntil = math.max(state.InvisibleUntil, untilTime)
+	if fromPass then
+		state.VanishUntil = math.max(state.VanishUntil, untilTime)
+	end
+	refreshAttributes(player, state)
+end
+
+function Passes.ClearInvisible(player: Player)
+	local state = states[player]
+	if not state then
+		return
+	end
+	state.InvisibleUntil = 0
+	state.VanishUntil = 0
+	refreshAttributes(player, state)
+end
+
+RunService.Heartbeat:Connect(function()
+	local t = now()
+	for player, state in states do
+		local stale = (player:GetAttribute("Invisible") and t >= state.InvisibleUntil) or (player:GetAttribute("Vanished") and t >= state.VanishUntil)
+		if stale then
+			refreshAttributes(player, state)
+		end
+	end
+end)
+
+-- The Unseen pass. Returns whether it started, and why not.
+function Passes.TryVanish(player: Player): (boolean, string?)
+	local state = states[player]
+	if not state then
+		return false, "NoState"
+	end
+	if not Passes.Owns(player, "Vanish") then
+		return false, "NotOwned"
+	end
+	local t = now()
+	if t < state.VanishReadyAt then
+		return false, "Cooldown"
+	end
+	state.VanishReadyAt = t + GamePasses.Vanish.Cooldown
+	Passes.MakeInvisible(player, GamePasses.Vanish.Duration, true)
+	Passes.Push(player)
+	return true, nil
+end
+
+-- Revives -------------------------------------------------------------------------------------
+
+function Passes.RevivesLeft(player: Player): number
+	local state = states[player]
+	return if state and Passes.Owns(player, "Revive") then state.RevivesLeft else 0
+end
+
+-- Spends one revive. False if the player doesn't own the pass or has none left tonight.
+function Passes.UseRevive(player: Player): boolean
+	local state = states[player]
+	if not state or not Passes.Owns(player, "Revive") or state.RevivesLeft <= 0 then
+		return false
+	end
+	state.RevivesLeft -= 1
+	Passes.Push(player)
+	return true
+end
+
+-- Players ---------------------------------------------------------------------------------------
+
+-- Fresh revives and recharged Unseen for a new playthrough.
+function Passes.ResetNight(player: Player)
+	local state = states[player]
+	if not state then
+		return
+	end
+	state.RevivesLeft = GamePasses.Revive.PerNight
+	state.VanishReadyAt = 0
+	Passes.ClearInvisible(player)
+	Passes.Push(player)
+end
+
+function Passes.Load(player: Player)
+	local state: State = { Owned = {}, RevivesLeft = GamePasses.Revive.PerNight, VanishReadyAt = 0, InvisibleUntil = 0, VanishUntil = 0 }
+	states[player] = state
+	for _, pass in GamePasses.List do
+		if pass.Id ~= 0 then
+			task.spawn(function()
+				local ok, owns = pcall(function()
+					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, pass.Id)
+				end)
+				if ok and owns == true and states[player] == state then
+					state.Owned[pass.Key] = true
+					Passes.Push(player)
+				end
+			end)
+		end
+	end
+	Passes.Push(player)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	states[player] = nil
+end)
+
+MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
+	local state = states[player]
+	if not purchased or not state then
+		return
+	end
+	for _, pass in GamePasses.List do
+		if pass.Id == passId then
+			state.Owned[pass.Key] = true
+		end
+	end
+	Passes.Push(player)
+end)
+
+return Passes
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="30">
         <Properties>
           <string name="Name">Progress</string>
           <string name="Source"><![CDATA[--!strict
@@ -4562,7 +5368,7 @@ return Progress
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="27">
+      <Item class="ModuleScript" referent="31">
         <Properties>
           <string name="Name">Session</string>
           <string name="Source"><![CDATA[--!strict
@@ -4955,7 +5761,7 @@ return Session
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="28">
+      <Item class="ModuleScript" referent="32">
         <Properties>
           <string name="Name">Stalker</string>
           <string name="Source"><![CDATA[--!strict
@@ -5357,7 +6163,8 @@ function Stalker.CanSee(self: Stalker, player: Player, flashlightOn: boolean?): 
 	if not self.Spawned then
 		return false
 	end
-	if player:GetAttribute("Hidden") then
+	-- Hiding, or invisible (the Unseen game pass / just after a revive).
+	if player:GetAttribute("Hidden") or player:GetAttribute("Invisible") then
 		return false
 	end
 	local character = player.Character
@@ -5422,6 +6229,11 @@ function Stalker.Chase(
 			result = "Lost"
 			break
 		end
+		if player:GetAttribute("Invisible") then
+			-- Gone, right in front of him.
+			result = "Lost"
+			break
+		end
 		if player:GetAttribute("Hidden") then
 			if now - lastSeen < 0.9 then
 				result = "SawHide"
@@ -5473,7 +6285,7 @@ return Stalker
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="29">
+      <Item class="ModuleScript" referent="33">
         <Properties>
           <string name="Name">Story</string>
           <string name="Source"><![CDATA[--!strict
@@ -5526,17 +6338,29 @@ end
 return Story
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="30">
+        <Item class="ModuleScript" referent="34">
           <Properties>
             <string name="Name">Caught</string>
             <string name="Source"><![CDATA[--!strict
 -- The moment he gets you: he's suddenly right there, the camera snaps to him, cut to black.
+-- Then the player chooses what happens next:
+--   Revive   get back up where they fell (the Second Wind game pass)
+--   Retry    start this part of the night over from its checkpoint
+--   GiveUp   take the "Caught" ending
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Server = script.Parent.Parent
+local GamePasses = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GamePasses"))
 local Session = require(Server.Session)
 local Hiding = require(Server.Hiding)
+local Director = require(Server.Director)
+local Passes = require(Server.Passes)
+local Map = require(Server.Map)
 
 type Session = Session.Session
+
+export type Choice = "Revive" | "Retry" | "GiveUp"
 
 local Caught = {}
 
@@ -5566,11 +6390,69 @@ function Caught.Play(S: Session)
 	task.wait(1)
 end
 
+-- Plays the catch, then asks the player what to do. `canRetry` is false where there's no
+-- checkpoint to go back to.
+function Caught.Resolve(S: Session, canRetry: boolean): Choice
+	Caught.Play(S)
+	S.Flags.Paused = true
+	local choice: Choice = "GiveUp"
+	while S.Alive do
+		Passes.Push(S.Player)
+		local answer = Director.Ask(S.Player, "CaughtMenu", { CanRetry = canRetry }, 900, "GiveUp")
+		if answer == "Revive" then
+			-- Refused if they don't own the pass or have none left; the menu comes back.
+			if Passes.UseRevive(S.Player) then
+				choice = "Revive"
+				break
+			end
+		elseif answer == "Retry" and canRetry then
+			choice = "Retry"
+			break
+		else
+			choice = "GiveUp"
+			break
+		end
+	end
+	S.Flags.Paused = nil
+	return choice
+end
+
+-- Back into the game after a revive or retry: lights up, controls back.
+function Caught.Resume(S: Session)
+	S:Loop("DreadDrone", true, 2)
+	S:Freeze(false)
+	S:Fade(false, 1.2)
+end
+
+-- Second Wind: the player gets up where they were, he's sent to the far side of the house
+-- (or yard), and for a few seconds he can't see them.
+function Caught.Revive(S: Session)
+	local man = S:GetStalker()
+	local pos = S:Position()
+	local inside = S:InHouse()
+	local farthest: Vector3? = nil
+	local bestDistance = -1
+	for _, p in S.Refs.Graph.Nodes do
+		if Map.InZone(S.Refs.HouseBounds, p) == inside then
+			local d = (p - pos).Magnitude
+			if d > bestDistance then
+				farthest, bestDistance = p, d
+			end
+		end
+	end
+	if farthest and man.Spawned then
+		man:Teleport(farthest, pos)
+	end
+	Passes.MakeInvisible(S.Player, GamePasses.Revive.GraceSeconds, false)
+	Caught.Resume(S)
+	S:Notify(string.format("%s  ·  %d left tonight", GamePasses.Revive.Name, Passes.RevivesLeft(S.Player)))
+end
+
 return Caught
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="31">
+        <Item class="ModuleScript" referent="35">
           <Properties>
             <string name="Name">Chapter1</string>
             <string name="Source"><![CDATA[--!strict
@@ -5794,7 +6676,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="32">
+        <Item class="ModuleScript" referent="36">
           <Properties>
             <string name="Name">Chapter2</string>
             <string name="Source"><![CDATA[--!strict
@@ -5926,7 +6808,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="33">
+        <Item class="ModuleScript" referent="37">
           <Properties>
             <string name="Name">Chapter3</string>
             <string name="Source"><![CDATA[--!strict
@@ -5948,11 +6830,17 @@ local Atmosphere = require(Server.Atmosphere)
 local Doors = require(Server.Doors)
 local Interaction = require(Server.Interaction)
 local Hiding = require(Server.Hiding)
+local Map = require(Server.Map)
 local Caught = require(script.Parent.Caught)
 
 type Session = Session.Session
 
 local INSIDE_FRONT = Vector3.new(-12, 1, -18.5)
+
+-- The checkpoint for the hunt round the yard: just inside the barn doors, with him back
+-- out by the woods where he first appeared.
+local BARN_CHECKPOINT = CFrame.lookAt(Vector3.new(72, 3.2, 30), Vector3.new(56, 3.2, 30))
+local HUNT_START = Vector3.new(44, 0, 64)
 
 -- The man walks off across the yard and disappears behind the barn.
 local function walkAway(S: Session)
@@ -6015,6 +6903,13 @@ local function pursue(S: Session): string
 	local flashlight = function()
 		return S.FlashlightOn
 	end
+	local outdoorNodes = {}
+	for name, p in R.Graph.Nodes do
+		if not Map.InZone(R.HouseBounds, p) then
+			table.insert(outdoorNodes, name)
+		end
+	end
+	table.sort(outdoorNodes)
 
 	while S.Alive do
 		-- Phase A: player is outside. Hunt them.
@@ -6031,8 +6926,28 @@ local function pursue(S: Session): string
 					return S:InHouse()
 				end)
 				if result == "Caught" then
-					return "Caught"
+					local choice = Caught.Resolve(S, true)
+					if choice == "Revive" then
+						Caught.Revive(S)
+					elseif choice == "Retry" then
+						S:Teleport(BARN_CHECKPOINT)
+						man:Teleport(HUNT_START, R.Graph.Nodes.BarnDoor)
+						Caught.Resume(S)
+						S:Objective("back", "Get back inside the house")
+					else
+						return "Caught"
+					end
+					announced = false
 				end
+			elseif S.Player:GetAttribute("Invisible") then
+				-- He's lost you: wander the yard looking.
+				man:SetSpeed(Config.StalkerWalkSpeed)
+				man:GoTo(outdoorNodes[math.random(1, #outdoorNodes)], {
+					Timeout = 6,
+					StopIf = function()
+						return S:InHouse() or not S.Player:GetAttribute("Invisible")
+					end,
+				})
 			else
 				man:SetSpeed(Config.StalkerWalkSpeed + 1)
 				man:GoTo(S:Position(), {
@@ -6310,16 +7225,13 @@ return function(S: Session): string
 	man:Spawn(CFrame.lookAt(Vector3.new(44, 0, 64), Vector3.new(56, 0, 30)))
 	man.Light.Enabled = false
 	S:Sound("Stinger")
-	local outcome = pursue(S)
-	if outcome == "Caught" then
-		Caught.Play(S)
-	end
-	return outcome
+	-- (Being caught out here is played, and retried, inside pursue.)
+	return pursue(S)
 end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="34">
+        <Item class="ModuleScript" referent="38">
           <Properties>
             <string name="Name">Chapter4</string>
             <string name="Source"><![CDATA[--!strict
@@ -6382,6 +7294,14 @@ local ROUTES: { [string]: { Step } } = {
 	},
 }
 
+-- Where a retry puts things back: the player in a bedroom away from where he got in, him
+-- just inside.
+local CHECKPOINTS: { [string]: { Spot: string, Look: string, Him: string, HimFace: string } } = {
+	Window = { Spot = "R_Center", Look = "R_Wardrobe", Him = "G_Window", HimFace = "G_Center" },
+	Front = { Spot = "R_Center", Look = "R_Wardrobe", Him = "LR_Front", HimFace = "LR_Center" },
+	Side = { Spot = "G_Center", Look = "G_Wardrobe", Him = "K_Side", HimFace = "K_West" },
+}
+
 local TAUNTS = {
 	"Come on out. I just wanna talk.",
 	"I saw your little red car. Real nice.",
@@ -6424,8 +7344,10 @@ return function(S: Session, entry: string): string
 		local i = 0
 		while S.Alive do
 			task.wait(math.random(9, 14))
-			i = i % #order + 1
-			S:SayAsync("Man", order[i])
+			if not S.Flags.Paused then
+				i = i % #order + 1
+				S:SayAsync("Man", order[i])
+			end
 		end
 	end)
 
@@ -6439,7 +7361,8 @@ return function(S: Session, entry: string): string
 		local spot = spots[key]
 		man:Face(spot.Front.Position)
 		task.wait(0.6)
-		if playerSpotKey() ~= key then
+		-- Empty, or the player's in there but he can't see them (Unseen pass).
+		if playerSpotKey() ~= key or S.Player:GetAttribute("Invisible") then
 			Audio.Play("DoorOpen", spot.Front.Position + Vector3.new(0, 4, 0), 0.6)
 			task.wait(1.4)
 			S:SayAsync("Man", "Hm.", 1.2)
@@ -6514,32 +7437,63 @@ return function(S: Session, entry: string): string
 		return "Survived"
 	end
 
+	-- Caught: revive where they are, go back to the checkpoint, or end it.
+	local function afterCaught(): "Continue" | "Restart" | "End"
+		local choice = Caught.Resolve(S, true)
+		if choice == "Revive" then
+			Caught.Revive(S)
+			return "Continue"
+		elseif choice == "Retry" then
+			local c = CHECKPOINTS[entry] or CHECKPOINTS.Window
+			local nodes = R.Graph.Nodes
+			S:Teleport(CFrame.lookAt(nodes[c.Spot] + Vector3.new(0, 3.2, 0), nodes[c.Look] + Vector3.new(0, 3.2, 0)))
+			man:Teleport(nodes[c.Him], nodes[c.HimFace])
+			man:SetSpeed(Config.StalkerSearchSpeed)
+			S.Flags.SurvivedCheck = nil
+			Caught.Resume(S)
+			S:Hint("Hide in a wardrobe or the pantry. Turn your flashlight off.", 6)
+			return "Restart"
+		end
+		return "End"
+	end
+
+	-- He walks his route, checking hiding spots on the way, up to twice round.
 	local route = ROUTES[entry] or ROUTES.Window
 	local searchStart = os.clock()
-	local laps = 0
+	local laps = 1
+	local index = 1
 	local caught = false
-	while S.Alive and not caught and laps < 2 and os.clock() - searchStart < 170 do
-		laps += 1
-		for _, step in route do
-			if go(step.Node) == "Caught" then
-				caught = true
+	while S.Alive do
+		if index > #route then
+			-- Only go round again if the player wasn't hiding the whole time.
+			if laps >= 2 or os.clock() - searchStart >= 170 or (playerSpotKey() and S.Flags.SurvivedCheck) then
 				break
 			end
-			if step.Check and checkSpot(step.Check) == "Caught" then
-				caught = true
-				break
-			end
-			task.wait(0.4)
+			laps += 1
+			index = 1
 		end
-		-- Only go round again if the player wasn't hiding the whole time.
-		if not caught and playerSpotKey() and S.Flags.SurvivedCheck then
-			break
+		local step = route[index]
+		index += 1
+		local outcome = go(step.Node)
+		if outcome ~= "Caught" and step.Check then
+			outcome = checkSpot(step.Check)
+		end
+		if outcome == "Caught" then
+			local after = afterCaught()
+			if after == "End" then
+				caught = true
+				break
+			elseif after == "Restart" then
+				searchStart, laps, index = os.clock(), 1, 1
+			end
+		else
+			task.wait(0.4)
 		end
 	end
 	task.cancel(taunting)
 
 	if caught then
-		Caught.Play(S)
+		-- (The catch itself was played in afterCaught.)
 		return "Caught"
 	end
 
@@ -6616,7 +7570,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="35">
+        <Item class="ModuleScript" referent="39">
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
@@ -6682,7 +7636,7 @@ return Props
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="36">
+        <Item class="ModuleScript" referent="40">
           <Properties>
             <string name="Name">Telephone</string>
             <string name="Source"><![CDATA[--!strict
@@ -6783,15 +7737,15 @@ return Telephone
       </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="37">
+  <Item class="StarterPlayer" referent="41">
     <Properties>
       <string name="Name">StarterPlayer</string>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="38">
+    <Item class="StarterPlayerScripts" referent="42">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="39">
+      <Item class="LocalScript" referent="43">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[--!strict
@@ -6811,6 +7765,8 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local ViewModel = require(script.ViewModel)
+local PassesClient = require(script.PassesClient)
+local TouchControls = require(script.TouchControls)
 local Hud = require(script.UI.Hud)
 local Phone = require(script.UI.Phone)
 local Screens = require(script.UI.Screens)
@@ -6837,7 +7793,20 @@ end)
 CameraController.Start()
 Ambient.Start()
 
-Interactor.OnTargetChanged = Hud.SetPrompt
+Hud.TouchMode = TouchControls.Active
+Interactor.OnTargetChanged = function(prompt)
+	Hud.SetPrompt(prompt)
+	TouchControls.SetPrompt(prompt)
+end
+
+-- Game pass keys (G) and the touch buttons only work while actually playing.
+local function inMenus(): boolean
+	return Movement.Blocked or Screens.IsModal()
+end
+PassesClient.CanUseKeys = function()
+	return not inMenus()
+end
+TouchControls.Start(inMenus)
 
 Screens.OnModalChanged = function(isModal)
 	CameraController.MouseFree = isModal
@@ -6916,6 +7885,18 @@ local handlers: { [string]: (any) -> () } = {
 		local ok = Screens.HoldBreath(p.Duration, p.Capacity)
 		reply:FireServer(p.Id, ok)
 	end,
+	CaughtMenu = function(p)
+		Hud.SetVisible(false)
+		Screens.CaughtMenu(p.CanRetry == true, function(answer)
+			if answer ~= "GiveUp" then
+				Hud.SetVisible(true)
+			end
+			reply:FireServer(p.Id, answer)
+		end)
+	end,
+	Passes = function(p)
+		PassesClient.Update(p)
+	end,
 	Sound = function(p)
 		Audio.Play(p.Name)
 	end,
@@ -6978,7 +7959,7 @@ Movement.Blocked = true
 menuAction:FireServer("MenuReady")
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="40">
+        <Item class="ModuleScript" referent="44">
           <Properties>
             <string name="Name">Ambient</string>
             <string name="Source"><![CDATA[--!strict
@@ -7104,7 +8085,7 @@ return Ambient
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="41">
+        <Item class="ModuleScript" referent="45">
           <Properties>
             <string name="Name">Audio</string>
             <string name="Source"><![CDATA[--!strict
@@ -7196,7 +8177,7 @@ return Audio
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="42">
+        <Item class="ModuleScript" referent="46">
           <Properties>
             <string name="Name">CameraController</string>
             <string name="Source"><![CDATA[--!strict
@@ -7210,6 +8191,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local InputState = require(script.Parent.InputState)
 
 local CameraController = {}
 
@@ -7320,7 +8302,9 @@ local function update(dt: number)
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
 	end
-	local delta = if CameraController.MouseFree then Vector2.zero else UserInputService:GetMouseDelta()
+	-- Mouse movement, plus touch drags on phones and tablets.
+	local touchLook = InputState.TakeLook() * 1.3
+	local delta = if CameraController.MouseFree then Vector2.zero else UserInputService:GetMouseDelta() + touchLook
 	local k = 0.0045 * CameraController.Sensitivity
 
 	if lookTween then
@@ -7429,7 +8413,7 @@ return CameraController
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="43">
+        <Item class="ModuleScript" referent="47">
           <Properties>
             <string name="Name">Effects</string>
             <string name="Source"><![CDATA[--!strict
@@ -7580,7 +8564,36 @@ return Effects
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="44">
+        <Item class="ModuleScript" referent="48">
+          <Properties>
+            <string name="Name">InputState</string>
+            <string name="Source"><![CDATA[--!strict
+-- Inputs that can come from either the keyboard or the on-screen touch buttons
+-- (see TouchControls). Kept dependency-free so any client module can read it.
+
+local InputState = {
+	Sprint = false, -- RUN button held
+	Breath = false, -- HOLD button held during the hold-your-breath prompt
+}
+
+local look = Vector2.zero
+
+-- Touch drags to look around, in pixels; the camera takes them once per frame.
+function InputState.AddLook(delta: Vector2)
+	look += delta
+end
+
+function InputState.TakeLook(): Vector2
+	local d = look
+	look = Vector2.zero
+	return d
+end
+
+return InputState
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="49">
           <Properties>
             <string name="Name">Interactor</string>
             <string name="Source"><![CDATA[--!strict
@@ -7684,7 +8697,7 @@ return Interactor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="45">
+        <Item class="ModuleScript" referent="50">
           <Properties>
             <string name="Name">Movement</string>
             <string name="Source"><![CDATA[--!strict
@@ -7697,6 +8710,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local CameraController = require(script.Parent.CameraController)
+local InputState = require(script.Parent.InputState)
 
 local Movement = {}
 
@@ -7715,12 +8729,21 @@ local function isDown(key: Enum.KeyCode): boolean
 	return UserInputService:IsKeyDown(key)
 end
 
+-- C, or the CROUCH touch button.
+function Movement.ToggleCrouch()
+	crouchToggle = not crouchToggle
+end
+
+function Movement.IsCrouching(): boolean
+	return crouchToggle
+end
+
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.C then
-		crouchToggle = not crouchToggle
+		Movement.ToggleCrouch()
 	end
 end)
 
@@ -7733,7 +8756,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local frozen = player:GetAttribute("Frozen") == true or player:GetAttribute("Hidden") ~= nil or Movement.Blocked
 	local moving = humanoid.MoveDirection.Magnitude > 0.1
 	local crouching = not frozen and (crouchToggle or isDown(Enum.KeyCode.LeftControl))
-	local wantsSprint = not frozen and not crouching and moving and isDown(Enum.KeyCode.LeftShift)
+	local wantsSprint = not frozen and not crouching and moving and (isDown(Enum.KeyCode.LeftShift) or InputState.Sprint)
 
 	if exhausted and stamina > Config.StaminaMax * 0.35 then
 		exhausted = false
@@ -7774,11 +8797,307 @@ return Movement
 ]]></string>
           </Properties>
         </Item>
-        <Item class="Folder" referent="46">
+        <Item class="ModuleScript" referent="51">
+          <Properties>
+            <string name="Name">PassesClient</string>
+            <string name="Source"><![CDATA[--!strict
+-- The client half of the game passes: what the player owns (as the server reports it),
+-- buying, the G key for Unseen, the HUD line that shows its timer and the "unseen" look.
+
+local Lighting = game:GetService("Lighting")
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GamePasses = require(Shared:WaitForChild("GamePasses"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local Kit = require(script.Parent.UI.Kit)
+local Hud = require(script.Parent.UI.Hud)
+
+local PassesClient = {}
+
+local player = Players.LocalPlayer
+local passRemote = Remotes.Get("PassAction")
+
+type Entry = { Key: string, Id: number, Owned: boolean }
+
+local entries: { [string]: Entry } = {}
+local revivesLeft = 0
+local vanishReadyAt = 0
+
+local changed = Instance.new("BindableEvent")
+PassesClient.Changed = changed.Event
+
+-- Called with the server's "Passes" payload.
+function PassesClient.Update(payload: any)
+	table.clear(entries)
+	if typeof(payload) ~= "table" then
+		return
+	end
+	for _, e in payload.Passes or {} do
+		entries[e.Key] = { Key = e.Key, Id = e.Id, Owned = e.Owned == true }
+	end
+	revivesLeft = tonumber(payload.RevivesLeft) or 0
+	vanishReadyAt = tonumber(payload.VanishReadyAt) or 0
+	changed:Fire()
+end
+
+-- Can this pass be seen and bought in this game?
+function PassesClient.Enabled(key: string): boolean
+	return entries[key] ~= nil
+end
+
+function PassesClient.Owns(key: string): boolean
+	local e = entries[key]
+	return e ~= nil and e.Owned
+end
+
+function PassesClient.RevivesLeft(): number
+	return revivesLeft
+end
+
+-- Opens Roblox's purchase prompt for a pass (does nothing for test-mode passes without an ID).
+function PassesClient.Prompt(key: string)
+	local e = entries[key]
+	if not e or e.Owned or e.Id == 0 then
+		return
+	end
+	pcall(function()
+		MarketplaceService:PromptGamePassPurchase(player, e.Id)
+	end)
+end
+
+-- Unseen ------------------------------------------------------------------------------------
+
+PassesClient.CanUseKeys = function(): boolean
+	return true
+end
+
+function PassesClient.UseVanish()
+	if not PassesClient.Enabled("Vanish") then
+		return
+	end
+	if PassesClient.Owns("Vanish") then
+		passRemote:FireServer("Vanish")
+	else
+		PassesClient.Prompt("Vanish")
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed or input.KeyCode ~= GamePasses.Vanish.KeyCode then
+		return
+	end
+	if PassesClient.CanUseKeys() then
+		PassesClient.UseVanish()
+	end
+end)
+
+local function clock(seconds: number): string
+	local s = math.max(0, math.ceil(seconds))
+	return string.format("%d:%02d", s // 60, s % 60)
+end
+
+-- The pass line in the top-right corner: "[G]  Unseen  ·  ready".
+local function vanishStatus(): string?
+	if not PassesClient.Enabled("Vanish") then
+		return nil
+	end
+	local name = GamePasses.Vanish.Name
+	local key = if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then "" else "[G]  "
+	if not PassesClient.Owns("Vanish") then
+		return string.format("%s%s  ·  Game Pass", key, name)
+	end
+	local now = workspace:GetServerTimeNow()
+	local untilTime = player:GetAttribute("VanishUntil")
+	if player:GetAttribute("Vanished") and typeof(untilTime) == "number" then
+		return string.format("%s  ·  %s", string.upper(name), clock(untilTime - now))
+	end
+	if now < vanishReadyAt then
+		return string.format("%s%s  ·  ready in %s", key, name, clock(vanishReadyAt - now))
+	end
+	return string.format("%s%s  ·  ready", key, name)
+end
+
+-- The look while Unseen: cold, washed out, a little dim.
+local tint = Instance.new("ColorCorrectionEffect")
+tint.Name = "UnseenTint"
+tint.Enabled = false
+tint.Parent = Lighting
+
+local function setUnseenLook(on: boolean)
+	if on then
+		tint.Enabled = true
+		tint.TintColor = Color3.new(1, 1, 1)
+		tint.Saturation = 0
+		Kit.Tween(tint, 0.8, { TintColor = Color3.fromRGB(196, 214, 255), Saturation = -0.55, Contrast = 0.08, Brightness = -0.03 })
+	else
+		local t = Kit.Tween(tint, 0.8, { TintColor = Color3.new(1, 1, 1), Saturation = 0, Contrast = 0, Brightness = 0 })
+		t.Completed:Once(function()
+			if not player:GetAttribute("Vanished") then
+				tint.Enabled = false
+			end
+		end)
+	end
+end
+
+player:GetAttributeChangedSignal("Vanished"):Connect(function()
+	setUnseenLook(player:GetAttribute("Vanished") == true)
+end)
+
+local lastText: string? = nil
+RunService.Heartbeat:Connect(function()
+	local text = vanishStatus()
+	if text ~= lastText then
+		lastText = text
+		Hud.SetPassStatus(text, player:GetAttribute("Vanished") == true)
+	end
+end)
+
+return PassesClient
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="52">
+          <Properties>
+            <string name="Name">TouchControls</string>
+            <string name="Source"><![CDATA[--!strict
+-- Phones and tablets: drag anywhere that isn't a button to look around, move with Roblox's
+-- thumbstick, and use these buttons for everything the keyboard does.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local InputState = require(script.Parent.InputState)
+local Movement = require(script.Parent.Movement)
+local ViewModel = require(script.Parent.ViewModel)
+local Interactor = require(script.Parent.Interactor)
+local PassesClient = require(script.Parent.PassesClient)
+local Phone = require(script.Parent.UI.Phone)
+local Kit = require(script.Parent.UI.Kit)
+
+local TouchControls = {}
+
+local player = Players.LocalPlayer
+
+-- Touch screen and no keyboard: a phone or tablet.
+TouchControls.Active = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+local promptShowing = false
+
+function TouchControls.SetPrompt(prompt: string?)
+	promptShowing = prompt ~= nil
+end
+
+local function makeButton(parent: Instance, text: string, size: number, position: UDim2): TextButton
+	return Kit.new("TextButton", {
+		Name = text,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = position,
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = Color3.fromRGB(14, 14, 16),
+		BackgroundTransparency = 0.45,
+		Font = Kit.FontBold,
+		TextSize = if size > 70 then 16 else 12,
+		TextColor3 = Color3.fromRGB(235, 232, 224),
+		Text = text,
+		Parent = parent,
+	}, {
+		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		Kit.new("UIStroke", { Color = Color3.fromRGB(235, 232, 224), Transparency = 0.6, Thickness = 1.5 }),
+	})
+end
+
+local function isPress(input: InputObject): boolean
+	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+-- `isBlocked` says when menus or cutscenes have the screen (the buttons hide then).
+function TouchControls.Start(isBlocked: () -> boolean)
+	if not TouchControls.Active then
+		return
+	end
+
+	-- Looking around: any drag that didn't start on a button or the thumbstick.
+	local dragging: { [InputObject]: boolean } = {}
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if input.UserInputType == Enum.UserInputType.Touch and not processed then
+			dragging[input] = true
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging[input] then
+			InputState.AddLook(Vector2.new(input.Delta.X, input.Delta.Y))
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		dragging[input] = nil
+	end)
+
+	local gui = Kit.Screen("ToldTouch", 15)
+	-- Laid out round Roblox's jump button in the bottom-right corner.
+	local use = makeButton(gui, "USE", 88, UDim2.new(1, -190, 1, -120))
+	local run = makeButton(gui, "RUN", 64, UDim2.new(1, -80, 1, -200))
+	local crouch = makeButton(gui, "CROUCH", 64, UDim2.new(1, -160, 1, -230))
+	local light = makeButton(gui, "LIGHT", 64, UDim2.new(1, -80, 1, -280))
+	local phone = makeButton(gui, "PHONE", 64, UDim2.new(1, -240, 1, -230))
+	local unseen = makeButton(gui, "UNSEEN", 64, UDim2.new(1, -160, 1, -310))
+
+	use.Activated:Connect(function()
+		Interactor.Use()
+	end)
+	run.InputBegan:Connect(function(input)
+		if isPress(input) then
+			InputState.Sprint = true
+		end
+	end)
+	run.InputEnded:Connect(function(input)
+		if isPress(input) then
+			InputState.Sprint = false
+		end
+	end)
+	crouch.Activated:Connect(function()
+		Movement.ToggleCrouch()
+	end)
+	light.Activated:Connect(function()
+		ViewModel.ToggleFlashlight()
+	end)
+	phone.Activated:Connect(function()
+		Phone.Toggle()
+	end)
+	unseen.Activated:Connect(function()
+		PassesClient.UseVanish()
+	end)
+
+	RunService.Heartbeat:Connect(function()
+		local blocked = isBlocked() or player:GetAttribute("Frozen") == true
+		gui.Enabled = not blocked
+		if blocked then
+			InputState.Sprint = false
+		end
+		use.Visible = promptShowing
+		light.Visible = player:GetAttribute("HasFlashlight") == true
+		light.BackgroundTransparency = if ViewModel.FlashlightOn() then 0.15 else 0.45
+		phone.Visible = Phone.Enabled
+		crouch.BackgroundTransparency = if Movement.IsCrouching() then 0.15 else 0.45
+		unseen.Visible = PassesClient.Enabled("Vanish")
+		unseen.BackgroundColor3 = if player:GetAttribute("Vanished") then Color3.fromRGB(60, 80, 120) else Color3.fromRGB(14, 14, 16)
+	end)
+end
+
+return TouchControls
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="Folder" referent="53">
           <Properties>
             <string name="Name">UI</string>
           </Properties>
-          <Item class="ModuleScript" referent="47">
+          <Item class="ModuleScript" referent="54">
             <Properties>
               <string name="Name">Hud</string>
               <string name="Source"><![CDATA[--!strict
@@ -7816,9 +9135,12 @@ local prompt = Kit.new("TextLabel", {
 	Parent = gui,
 })
 
+-- On touch screens the prompt has no key; the USE button does it.
+Hud.TouchMode = false
+
 function Hud.SetPrompt(text: string?)
 	if text then
-		prompt.Text = string.format('<font color="#e8c37a">[E]</font>  %s', Kit.Escape(text))
+		prompt.Text = if Hud.TouchMode then Kit.Escape(text) else string.format('<font color="#e8c37a">[E]</font>  %s', Kit.Escape(text))
 		prompt.Visible = true
 		crosshair.Size = UDim2.fromOffset(7, 7)
 		crosshair.BackgroundTransparency = 0.1
@@ -8060,7 +9382,36 @@ function Hud.SetStamina(fraction: number)
 	staminaFill.Size = UDim2.fromScale(fraction, 1)
 end
 
+-- Game pass status (top right), e.g. "[G] Unseen · ready".
+local passStatus = Kit.new("TextLabel", {
+	Name = "PassStatus",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -30, 0, 30),
+	Size = UDim2.fromOffset(0, 0),
+	AutomaticSize = Enum.AutomaticSize.XY,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Color3.fromRGB(200, 196, 186),
+	TextTransparency = 0.25,
+	TextStrokeTransparency = 0.7,
+	Text = "",
+	Visible = false,
+	Parent = gui,
+})
+local passText: string? = nil
+local hudVisible = false
+
+function Hud.SetPassStatus(text: string?, active: boolean)
+	passText = text
+	passStatus.Text = text or ""
+	passStatus.TextColor3 = if active then Color3.fromRGB(170, 200, 255) else Color3.fromRGB(200, 196, 186)
+	passStatus.TextTransparency = if active then 0 else 0.25
+	passStatus.Visible = hudVisible and text ~= nil
+end
+
 function Hud.SetVisible(visible: boolean)
+	hudVisible = visible
+	passStatus.Visible = visible and passText ~= nil
 	objectives.Visible = visible
 	crosshair.Visible = visible
 	if not visible then
@@ -8081,7 +9432,7 @@ return Hud
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="48">
+          <Item class="ModuleScript" referent="55">
             <Properties>
               <string name="Name">Kit</string>
               <string name="Source"><![CDATA[--!strict
@@ -8171,7 +9522,7 @@ return Kit
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="49">
+          <Item class="ModuleScript" referent="56">
             <Properties>
               <string name="Name">Phone</string>
               <string name="Source"><![CDATA[--!strict
@@ -8369,12 +9720,12 @@ return Phone
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="50">
+          <Item class="ModuleScript" referent="57">
             <Properties>
               <string name="Name">Screens</string>
               <string name="Source"><![CDATA[--!strict
--- Full-screen and modal UI: dialogue choices, the narrated intro, the main menu,
--- ending screens and the hold-your-breath prompt.
+-- Full-screen and modal UI: dialogue choices, the narrated intro, the main menu (with the
+-- game pass store), the caught screen, ending screens and the hold-your-breath prompt.
 
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8382,8 +9733,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local EndingsData = require(Shared:WaitForChild("Endings"))
+local GamePasses = require(Shared:WaitForChild("GamePasses"))
 local Kit = require(script.Parent.Kit)
 local Audio = require(script.Parent.Parent.Audio)
+local InputState = require(script.Parent.Parent.InputState)
+local PassesClient = require(script.Parent.Parent.PassesClient)
+
+local touchOnly = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 local Screens = {}
 
@@ -8542,7 +9898,7 @@ local narrHint = Kit.new("TextLabel", {
 	Size = UDim2.fromOffset(400, 20),
 	TextSize = 14,
 	TextColor3 = Color3.fromRGB(120, 118, 112),
-	Text = "click or press SPACE to continue",
+	Text = if touchOnly then "tap to continue" else "click or press SPACE to continue",
 	ZIndex = 11,
 	Parent = narration,
 })
@@ -8553,7 +9909,8 @@ UserInputService.InputBegan:Connect(function(input)
 	if not narrating then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return or input.UserInputType == Enum.UserInputType.MouseButton1 then
+	local t = input.UserInputType
+	if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return or t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
 		advance:Fire()
 	end
 end)
@@ -8625,7 +9982,7 @@ local breathLabel = Kit.new("TextLabel", {
 	Size = UDim2.new(1, 0, 0, 30),
 	Font = Kit.FontBold,
 	TextSize = 20,
-	Text = "HOLD  [SPACE]  TO HOLD YOUR BREATH",
+	Text = "",
 	TextStrokeTransparency = 0.4,
 	Parent = breath,
 })
@@ -8641,6 +9998,30 @@ local breathFill = Kit.new("Frame", {
 	BackgroundColor3 = Color3.fromRGB(200, 220, 240),
 	Parent = breathBack,
 })
+-- On touch screens: a big button to press and hold.
+local breathButton = Kit.new("TextButton", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 56),
+	Size = UDim2.fromOffset(120, 120),
+	BackgroundColor3 = Color3.fromRGB(20, 24, 30),
+	BackgroundTransparency = 0.35,
+	Font = Kit.FontBold,
+	TextSize = 20,
+	Text = "HOLD",
+	Visible = touchOnly,
+	Parent = breath,
+}, { Kit.new("UICorner", { CornerRadius = UDim.new(1, 0) }), Kit.new("UIStroke", { Color = Color3.fromRGB(200, 220, 240), Transparency = 0.4, Thickness = 2 }) })
+breathButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		InputState.Breath = true
+	end
+end)
+breathButton.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		InputState.Breath = false
+	end
+end)
+local BREATH_PROMPT = if touchOnly then "PRESS AND HOLD TO HOLD YOUR BREATH" else "HOLD  [SPACE]  TO HOLD YOUR BREATH"
 
 -- Returns true if the player held their breath long enough without running out of air.
 function Screens.HoldBreath(duration: number, capacity: number?): boolean
@@ -8648,7 +10029,8 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 	breath.Visible = true
 	breathFill.Size = UDim2.fromScale(1, 1)
 	breathFill.BackgroundColor3 = Color3.fromRGB(200, 220, 240)
-	breathLabel.Text = "HOLD  [SPACE]  TO HOLD YOUR BREATH"
+	breathLabel.Text = BREATH_PROMPT
+	InputState.Breath = false
 	local start = os.clock()
 	local air = cap
 	local holding = false
@@ -8658,7 +10040,7 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 	local grace = 1.6
 	while os.clock() - start < duration + grace do
 		local dt = task.wait()
-		local down = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+		local down = UserInputService:IsKeyDown(Enum.KeyCode.Space) or InputState.Breath
 		if down then
 			holding = true
 			everHeld = true
@@ -8683,6 +10065,7 @@ function Screens.HoldBreath(duration: number, capacity: number?): boolean
 		end
 	end
 	breath.Visible = false
+	InputState.Breath = false
 	if not ok then
 		Audio.Play("Gasp")
 	end
@@ -8739,7 +10122,9 @@ local menuButtons = Kit.new("Frame", {
 local beginButton = button("Begin", menuButtons, 1)
 local endingsButton = button("Endings", menuButtons, 2)
 local filterButton = button("VHS filter: On", menuButtons, 3)
-local sensButton = button("Mouse sensitivity: 0.6", menuButtons, 4)
+local sensButton = button(if touchOnly then "Look sensitivity: 0.6" else "Mouse sensitivity: 0.6", menuButtons, 4)
+local storeButton = button("Game passes", menuButtons, 5)
+storeButton.Visible = false
 
 Kit.new("TextLabel", {
 	Name = "Controls",
@@ -8751,7 +10136,9 @@ Kit.new("TextLabel", {
 	TextSize = 14,
 	TextColor3 = Color3.fromRGB(150, 146, 138),
 	TextWrapped = true,
-	Text = "WASD move  ·  SHIFT run  ·  C / CTRL crouch  ·  E or click interact  ·  F flashlight  ·  TAB phone\nBest played with headphones, alone, with the lights off.",
+	Text = if touchOnly
+		then "Drag to look  ·  stick to move  ·  buttons on the right to run, crouch, use things and more\nBest played with headphones, alone, with the lights off."
+		else "WASD move  ·  SHIFT run  ·  C / CTRL crouch  ·  E or click interact  ·  F flashlight  ·  TAB phone\nBest played with headphones, alone, with the lights off.",
 	Parent = menu,
 })
 
@@ -8769,6 +10156,80 @@ local endingsPanel = Kit.new("Frame", {
 	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }),
 	Kit.new("UICorner", { CornerRadius = UDim.new(0, 6) }),
 })
+
+-- Game pass store, in the same spot as the endings list.
+local storePanel = Kit.new("Frame", {
+	Name = "StorePanel",
+	Position = UDim2.new(0, 420, 0.22, 140),
+	Size = UDim2.fromOffset(420, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 0.4,
+	Visible = false,
+	Parent = menu,
+}, {
+	Kit.new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
+	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16) }),
+	Kit.new("UICorner", { CornerRadius = UDim.new(0, 6) }),
+})
+
+local function refreshStore()
+	for _, c in storePanel:GetChildren() do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+	local any = false
+	for i, pass in GamePasses.List do
+		if PassesClient.Enabled(pass.Key) then
+			any = true
+			local owned = PassesClient.Owns(pass.Key)
+			local card = Kit.new("Frame", {
+				LayoutOrder = i,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				Parent = storePanel,
+			}, { Kit.new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+			Kit.new("TextLabel", {
+				LayoutOrder = 1,
+				Size = UDim2.new(1, 0, 0, 22),
+				Font = Kit.FontBold,
+				TextSize = 17,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Text = pass.Name,
+				Parent = card,
+			})
+			Kit.new("TextLabel", {
+				LayoutOrder = 2,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				TextSize = 15,
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextColor3 = Color3.fromRGB(190, 186, 176),
+				Text = pass.Description,
+				Parent = card,
+			})
+			local buy = button(if owned then "Owned" else "Buy", card, 3)
+			buy.Size = UDim2.new(0, 140, 0, 34)
+			buy.TextXAlignment = Enum.TextXAlignment.Center
+			if owned then
+				buy.TextColor3 = Color3.fromRGB(150, 200, 160)
+				buy.AutoButtonColor = false
+			else
+				buy.Activated:Connect(function()
+					Audio.Play("UIClick")
+					PassesClient.Prompt(pass.Key)
+				end)
+			end
+		end
+	end
+	storeButton.Visible = any
+	if not any then
+		storePanel.Visible = false
+	end
+end
 
 local KIND_COLORS = {
 	Good = Color3.fromRGB(150, 200, 160),
@@ -8834,6 +10295,12 @@ end)
 endingsButton.Activated:Connect(function()
 	Audio.Play("UIClick")
 	endingsPanel.Visible = not endingsPanel.Visible
+	storePanel.Visible = false
+end)
+storeButton.Activated:Connect(function()
+	Audio.Play("UIClick")
+	storePanel.Visible = not storePanel.Visible
+	endingsPanel.Visible = false
 end)
 filterButton.Activated:Connect(function()
 	Audio.Play("UIClick")
@@ -8848,7 +10315,7 @@ sensButton.Activated:Connect(function()
 	local index = table.find(SENS_STEPS, sensitivity) or 3
 	index = index % #SENS_STEPS + 1
 	sensitivity = SENS_STEPS[index]
-	sensButton.Text = string.format("Mouse sensitivity: %.2g", sensitivity)
+	sensButton.Text = string.format(if touchOnly then "Look sensitivity: %.2g" else "Mouse sensitivity: %.2g", sensitivity)
 	if Screens.OnSensitivity then
 		Screens.OnSensitivity(sensitivity)
 	end
@@ -8860,8 +10327,120 @@ function Screens.ShowMenu(show: boolean, unlocked: { string }?)
 	end
 	menu.Visible = show
 	endingsPanel.Visible = false
+	storePanel.Visible = false
+	refreshStore()
 	setModal("Menu", show)
 end
+
+-- Caught screen ----------------------------------------------------------------------------------
+local caught = Kit.new("Frame", {
+	Name = "Caught",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	Visible = false,
+	ZIndex = 30,
+	Parent = gui,
+})
+local caughtTitle = Kit.new("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.28, 0),
+	Size = UDim2.fromOffset(800, 64),
+	Font = Kit.FontStory,
+	TextSize = 50,
+	TextColor3 = Color3.fromRGB(210, 120, 110),
+	Text = "He caught you.",
+	ZIndex = 31,
+	Parent = caught,
+})
+local caughtButtons = Kit.new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.28, 110),
+	Size = UDim2.fromOffset(440, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	ZIndex = 31,
+	Parent = caught,
+}, { Kit.new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }) })
+
+local function caughtButton(order: number): TextButton
+	local b = button("", caughtButtons, order)
+	b.Size = UDim2.new(1, 0, 0, 46)
+	b.TextXAlignment = Enum.TextXAlignment.Center
+	b.ZIndex = 32
+	return b
+end
+local reviveButton = caughtButton(1)
+local retryButton = caughtButton(2)
+retryButton.Text = "Try again from the last checkpoint"
+local giveUpButton = caughtButton(3)
+giveUpButton.Text = "Give up"
+
+local caughtCallback: ((string) -> ())? = nil
+local caughtCanRetry = true
+
+local function refreshCaught()
+	local name = GamePasses.Revive.Name
+	reviveButton.Visible = PassesClient.Enabled("Revive")
+	if PassesClient.Owns("Revive") then
+		local left = PassesClient.RevivesLeft()
+		reviveButton.Text = if left > 0 then string.format("%s: get back up right here  (%d left)", name, left) else string.format("%s: none left tonight", name)
+		reviveButton.TextTransparency = if left > 0 then 0 else 0.5
+	else
+		reviveButton.Text = string.format("%s: get back up right here  ·  Game Pass", name)
+		reviveButton.TextTransparency = 0
+	end
+	retryButton.Visible = caughtCanRetry
+end
+
+local function answerCaught(answer: string)
+	local cb = caughtCallback
+	if not cb then
+		return
+	end
+	caughtCallback = nil
+	caught.Visible = false
+	setModal("Caught", false)
+	Audio.Play("UIClick")
+	cb(answer)
+end
+
+reviveButton.Activated:Connect(function()
+	if not caughtCallback then
+		return
+	end
+	if not PassesClient.Owns("Revive") then
+		Audio.Play("UIClick")
+		PassesClient.Prompt("Revive")
+	elseif PassesClient.RevivesLeft() > 0 then
+		answerCaught("Revive")
+	end
+end)
+retryButton.Activated:Connect(function()
+	answerCaught("Retry")
+end)
+giveUpButton.Activated:Connect(function()
+	answerCaught("GiveUp")
+end)
+
+-- Shown on black after he catches you; `callback` gets "Revive", "Retry" or "GiveUp".
+function Screens.CaughtMenu(canRetry: boolean, callback: (string) -> ())
+	caughtCallback = callback
+	caughtCanRetry = canRetry
+	refreshCaught()
+	caught.Visible = true
+	caughtTitle.TextTransparency = 1
+	Kit.Tween(caughtTitle, 1.2, { TextTransparency = 0 })
+	setModal("Caught", true)
+end
+
+PassesClient.Changed:Connect(function()
+	if caught.Visible then
+		refreshCaught()
+	end
+	if menu.Visible then
+		refreshStore()
+	end
+end)
 
 -- Ending screen -----------------------------------------------------------------------------------
 local ending = Kit.new("Frame", {
@@ -8955,6 +10534,9 @@ function Screens.Reset()
 	breath.Visible = false
 	narration.Visible = false
 	ending.Visible = false
+	caught.Visible = false
+	caughtCallback = nil
+	InputState.Breath = false
 	table.clear(modal)
 	if Screens.OnModalChanged then
 		Screens.OnModalChanged(false)
@@ -8966,7 +10548,7 @@ return Screens
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="51">
+        <Item class="ModuleScript" referent="58">
           <Properties>
             <string name="Name">ViewModel</string>
             <string name="Source"><![CDATA[--!strict
@@ -9104,12 +10686,19 @@ player:GetAttributeChangedSignal("HasFlashlight"):Connect(function()
 	refresh()
 end)
 
+-- F, or the LIGHT touch button.
+function ViewModel.ToggleFlashlight()
+	if player:GetAttribute("HasFlashlight") then
+		setFlashlight(not flashlightOn)
+	end
+end
+
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.F and player:GetAttribute("HasFlashlight") then
-		setFlashlight(not flashlightOn)
+	if input.KeyCode == Enum.KeyCode.F then
+		ViewModel.ToggleFlashlight()
 	end
 end)
 
@@ -9167,7 +10756,7 @@ return ViewModel
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="52">
+  <Item class="Workspace" referent="59">
     <Properties>
       <string name="Name">Workspace</string>
       <bool name="NeedsPivotMigration">false</bool>

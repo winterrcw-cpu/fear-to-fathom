@@ -58,6 +58,14 @@ local ROUTES: { [string]: { Step } } = {
 	},
 }
 
+-- Where a retry puts things back: the player in a bedroom away from where he got in, him
+-- just inside.
+local CHECKPOINTS: { [string]: { Spot: string, Look: string, Him: string, HimFace: string } } = {
+	Window = { Spot = "R_Center", Look = "R_Wardrobe", Him = "G_Window", HimFace = "G_Center" },
+	Front = { Spot = "R_Center", Look = "R_Wardrobe", Him = "LR_Front", HimFace = "LR_Center" },
+	Side = { Spot = "G_Center", Look = "G_Wardrobe", Him = "K_Side", HimFace = "K_West" },
+}
+
 local TAUNTS = {
 	"Come on out. I just wanna talk.",
 	"I saw your little red car. Real nice.",
@@ -100,8 +108,10 @@ return function(S: Session, entry: string): string
 		local i = 0
 		while S.Alive do
 			task.wait(math.random(9, 14))
-			i = i % #order + 1
-			S:SayAsync("Man", order[i])
+			if not S.Flags.Paused then
+				i = i % #order + 1
+				S:SayAsync("Man", order[i])
+			end
 		end
 	end)
 
@@ -115,7 +125,8 @@ return function(S: Session, entry: string): string
 		local spot = spots[key]
 		man:Face(spot.Front.Position)
 		task.wait(0.6)
-		if playerSpotKey() ~= key then
+		-- Empty, or the player's in there but he can't see them (Unseen pass).
+		if playerSpotKey() ~= key or S.Player:GetAttribute("Invisible") then
 			Audio.Play("DoorOpen", spot.Front.Position + Vector3.new(0, 4, 0), 0.6)
 			task.wait(1.4)
 			S:SayAsync("Man", "Hm.", 1.2)
@@ -190,32 +201,63 @@ return function(S: Session, entry: string): string
 		return "Survived"
 	end
 
+	-- Caught: revive where they are, go back to the checkpoint, or end it.
+	local function afterCaught(): "Continue" | "Restart" | "End"
+		local choice = Caught.Resolve(S, true)
+		if choice == "Revive" then
+			Caught.Revive(S)
+			return "Continue"
+		elseif choice == "Retry" then
+			local c = CHECKPOINTS[entry] or CHECKPOINTS.Window
+			local nodes = R.Graph.Nodes
+			S:Teleport(CFrame.lookAt(nodes[c.Spot] + Vector3.new(0, 3.2, 0), nodes[c.Look] + Vector3.new(0, 3.2, 0)))
+			man:Teleport(nodes[c.Him], nodes[c.HimFace])
+			man:SetSpeed(Config.StalkerSearchSpeed)
+			S.Flags.SurvivedCheck = nil
+			Caught.Resume(S)
+			S:Hint("Hide in a wardrobe or the pantry. Turn your flashlight off.", 6)
+			return "Restart"
+		end
+		return "End"
+	end
+
+	-- He walks his route, checking hiding spots on the way, up to twice round.
 	local route = ROUTES[entry] or ROUTES.Window
 	local searchStart = os.clock()
-	local laps = 0
+	local laps = 1
+	local index = 1
 	local caught = false
-	while S.Alive and not caught and laps < 2 and os.clock() - searchStart < 170 do
-		laps += 1
-		for _, step in route do
-			if go(step.Node) == "Caught" then
-				caught = true
+	while S.Alive do
+		if index > #route then
+			-- Only go round again if the player wasn't hiding the whole time.
+			if laps >= 2 or os.clock() - searchStart >= 170 or (playerSpotKey() and S.Flags.SurvivedCheck) then
 				break
 			end
-			if step.Check and checkSpot(step.Check) == "Caught" then
-				caught = true
-				break
-			end
-			task.wait(0.4)
+			laps += 1
+			index = 1
 		end
-		-- Only go round again if the player wasn't hiding the whole time.
-		if not caught and playerSpotKey() and S.Flags.SurvivedCheck then
-			break
+		local step = route[index]
+		index += 1
+		local outcome = go(step.Node)
+		if outcome ~= "Caught" and step.Check then
+			outcome = checkSpot(step.Check)
+		end
+		if outcome == "Caught" then
+			local after = afterCaught()
+			if after == "End" then
+				caught = true
+				break
+			elseif after == "Restart" then
+				searchStart, laps, index = os.clock(), 1, 1
+			end
+		else
+			task.wait(0.4)
 		end
 	end
 	task.cancel(taunting)
 
 	if caught then
-		Caught.Play(S)
+		-- (The catch itself was played in afterCaught.)
 		return "Caught"
 	end
 

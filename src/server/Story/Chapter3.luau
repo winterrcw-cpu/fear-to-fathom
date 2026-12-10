@@ -17,11 +17,17 @@ local Atmosphere = require(Server.Atmosphere)
 local Doors = require(Server.Doors)
 local Interaction = require(Server.Interaction)
 local Hiding = require(Server.Hiding)
+local Map = require(Server.Map)
 local Caught = require(script.Parent.Caught)
 
 type Session = Session.Session
 
 local INSIDE_FRONT = Vector3.new(-12, 1, -18.5)
+
+-- The checkpoint for the hunt round the yard: just inside the barn doors, with him back
+-- out by the woods where he first appeared.
+local BARN_CHECKPOINT = CFrame.lookAt(Vector3.new(72, 3.2, 30), Vector3.new(56, 3.2, 30))
+local HUNT_START = Vector3.new(44, 0, 64)
 
 -- The man walks off across the yard and disappears behind the barn.
 local function walkAway(S: Session)
@@ -84,6 +90,13 @@ local function pursue(S: Session): string
 	local flashlight = function()
 		return S.FlashlightOn
 	end
+	local outdoorNodes = {}
+	for name, p in R.Graph.Nodes do
+		if not Map.InZone(R.HouseBounds, p) then
+			table.insert(outdoorNodes, name)
+		end
+	end
+	table.sort(outdoorNodes)
 
 	while S.Alive do
 		-- Phase A: player is outside. Hunt them.
@@ -100,8 +113,28 @@ local function pursue(S: Session): string
 					return S:InHouse()
 				end)
 				if result == "Caught" then
-					return "Caught"
+					local choice = Caught.Resolve(S, true)
+					if choice == "Revive" then
+						Caught.Revive(S)
+					elseif choice == "Retry" then
+						S:Teleport(BARN_CHECKPOINT)
+						man:Teleport(HUNT_START, R.Graph.Nodes.BarnDoor)
+						Caught.Resume(S)
+						S:Objective("back", "Get back inside the house")
+					else
+						return "Caught"
+					end
+					announced = false
 				end
+			elseif S.Player:GetAttribute("Invisible") then
+				-- He's lost you: wander the yard looking.
+				man:SetSpeed(Config.StalkerWalkSpeed)
+				man:GoTo(outdoorNodes[math.random(1, #outdoorNodes)], {
+					Timeout = 6,
+					StopIf = function()
+						return S:InHouse() or not S.Player:GetAttribute("Invisible")
+					end,
+				})
 			else
 				man:SetSpeed(Config.StalkerWalkSpeed + 1)
 				man:GoTo(S:Position(), {
@@ -379,9 +412,6 @@ return function(S: Session): string
 	man:Spawn(CFrame.lookAt(Vector3.new(44, 0, 64), Vector3.new(56, 0, 30)))
 	man.Light.Enabled = false
 	S:Sound("Stinger")
-	local outcome = pursue(S)
-	if outcome == "Caught" then
-		Caught.Play(S)
-	end
-	return outcome
+	-- (Being caught out here is played, and retried, inside pursue.)
+	return pursue(S)
 end

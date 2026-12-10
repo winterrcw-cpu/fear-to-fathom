@@ -133,12 +133,19 @@ player:GetAttributeChangedSignal("HasFlashlight"):Connect(function()
 	refresh()
 end)
 
+-- F, or the LIGHT touch button.
+function ViewModel.ToggleFlashlight()
+	if player:GetAttribute("HasFlashlight") then
+		setFlashlight(not flashlightOn)
+	end
+end
+
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.F and player:GetAttribute("HasFlashlight") then
-		setFlashlight(not flashlightOn)
+	if input.KeyCode == Enum.KeyCode.F then
+		ViewModel.ToggleFlashlight()
 	end
 end)
 

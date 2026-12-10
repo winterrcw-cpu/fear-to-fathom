@@ -18,12 +18,19 @@ The game is built like a "based on a true story" slow-burn horror game: a long c
 - **Holding your breath.** When he stands right outside your hiding spot, hold Space until he leaves.
 - **A stalker AI** that walks routes through the house, opens doors, checks hiding spots, and chases you if he sees you. Your flashlight makes you easier to spot.
 - **Four endings**, saved per player and shown on the main menu.
-- **The whole map is built by code** when the server starts, so there are no models to import. That covers:
+- **A second chance when he catches you.** A "He caught you." screen lets you:
+  - get back up where you fell (with the Second Wind game pass);
+  - try again from the last checkpoint;
+  - give up and take the Caught ending.
+- **Two game passes**: Second Wind (revive) and Unseen (60 seconds of invisibility). See [Game passes](#game-passes).
+- **Phone and tablet controls**: drag to look, Roblox's thumbstick to move, and on-screen buttons for everything else.
+- **The whole map is built by code** when the server starts, so it works with nothing imported. That covers:
   - the farmhouse (shutters, gutters, chimney smoke, a furnished interior), barn and chicken coop;
   - rolling terrain with a pond, dirt tracks and the county road;
   - a pine and autumn woods with a far treeline, and a cornfield with a scarecrow;
   - a windmill, grain silo, old tractor, stone well, clothesline, hay bales, fences, power lines and a mailbox;
   - detailed cars and pickups.
+- **Optional 3D models and landscape.** Real tree, rock, corn, pumpkin and scarecrow meshes, plus a heightmap landscape with hills and a ridge, are in `assets/`. When you import them, the game uses them in place of the part-built versions. See [`assets/README.md`](assets/README.md).
 - **Ambient motion.** The windmill turns, swings drift, washing flaps in the wind and the hall clock's pendulum swings. Each client animates these itself, so it costs no network traffic.
 
 ## Running it
@@ -59,6 +66,53 @@ Open `build/TOLD_IN_THE_DARK.rbxlx` in Studio and press **Play**.
 - **Optional: Studio access to API services.** Endings are saved with a DataStore. To test saving inside Studio, turn on *Game Settings → Security → Enable Studio Access to API Services*. Without it, endings are only remembered until the server closes. Nothing breaks.
 - The lighting technology (Future) and `StreamingEnabled = false` are already set in `default.project.json`.
 
+### Importing the 3D models and landscape (optional)
+
+[`assets/README.md`](assets/README.md) has the steps. In short:
+
+- **Models.** Use File → Import 3D with `assets/models/WrenfieldMeshes.glb`, and put the `WrenfieldMeshes` model in ServerStorage.
+- **Landscape.** In the Terrain Editor's Import tab, load `heightmap.png` and `colormap.png` at Position `30, 13.5, 0` and Size `1024, 51, 1024`.
+- **Then save the place.**
+
+Skip either one and the game uses its built-in version. The previews in `assets/previews/` show what the models look like.
+
+## Game passes
+
+There are two passes:
+
+| Pass | What it does |
+| --- | --- |
+| **Second Wind** | When he catches you, get back up right where you fell instead of going back to a checkpoint. 3 uses per night. You can't be seen for 6 seconds after getting up, and he's sent to the far side of the house or yard. |
+| **Unseen** | Press **G** (or the UNSEEN button on a phone) to become invisible to him for 60 seconds. He can't see you, chases break off, and he walks right past a hiding spot you're in. It recharges after 3 minutes, and a timer shows in the top-right corner. |
+
+Anyone who doesn't own a pass sees a buy button for it, in the main menu's **Game passes** panel, on the caught screen, and when they press G.
+
+### Setting them up
+
+1. Publish the game, then open the [Creator Dashboard](https://create.roblox.com/dashboard/creations) → your experience → **Monetization → Passes → Create a Pass**. Make one for each pass, give it an image and a price, and put it on sale.
+2. Copy each pass's ID. It's the number in the pass's web address.
+3. Paste the IDs into `src/shared/GamePasses.luau`:
+   ```lua
+   GamePasses.Revive = { Key = "Revive", Id = 123456789, ... }
+   GamePasses.Vanish = { Key = "Vanish", Id = 987654321, ... }
+   ```
+4. Rebuild or re-sync, then publish again.
+
+Things to know:
+
+- **A pass with `Id = 0` is switched off in the live game.** It doesn't show anywhere.
+- **In Studio, `StudioTestMode = true` makes every pass count as owned**, even before it exists, so you can test them. Set it to `false` to see what a player who hasn't bought anything sees. Purchases can't be finished in Studio.
+- **To change the numbers**, edit the same file: revives per night, grace seconds, Unseen's length and recharge time, and its key.
+
+## Checkpoints
+
+When he catches you, the caught screen offers a retry from the last checkpoint:
+
+- **Outside, after the power goes out (chapter 3).** You start again just inside the barn doors, and he starts back out by the woods.
+- **Inside the house (chapter 4).** You start again in a bedroom away from where he got in, and he starts again just inside. His search starts over too.
+
+Opening the door to him is an ending with no retry.
+
 ## Adding sounds (important)
 
 Roblox only lets a game play audio that you own or that is public in the Creator Store. Because of that, almost every sound in `src/shared/Sounds.luau` starts **blank**. A blank sound is skipped, so the game runs without errors before you add any. It will feel much flatter, though: knocks, door creaks, the chase music and the heartbeat are a big part of the horror.
@@ -84,8 +138,15 @@ Start with these: `Knock`, `Bang`, `DoorOpen`, `DoorClose`, `DoorLocked`, `Glass
 | F | Flashlight (once you have it) |
 | 1–4 / click | Choose a dialogue option |
 | Space (hold) | Hold your breath while hiding |
+| G | Unseen (game pass) |
 
 The main menu also has a camera filter toggle and a mouse sensitivity setting.
+
+**On a phone or tablet:**
+
+- **Moving and looking.** Move with the thumbstick in the bottom-left. Drag anywhere else on the screen to look around.
+- **Buttons.** The buttons on the right are USE, RUN (hold), CROUCH, LIGHT, PHONE and UNSEEN. Each appears only when it can be used.
+- **Story screens.** Tap to move narration on. Hold the HOLD button to hold your breath.
 
 ## Story and endings (light spoilers)
 
@@ -113,18 +174,23 @@ The main menu also has a camera filter toggle and a mouse sensitivity setting.
 
 ```
 default.project.json   Rojo project: maps src/ into the place, sets Lighting/Workspace
-src/shared/            ReplicatedStorage.Shared: Config, Remotes, Sounds, Items, Endings
+src/shared/            ReplicatedStorage.Shared: Config, Remotes, Sounds, Items, Endings,
+                       GamePasses (pass IDs and settings)
 src/server/            ServerScriptService.Server
-  init.server.luau     Startup, menu, start/restart
+  init.server.luau     Startup, menu, start/restart, the Unseen key
   Map/                 Builds the farm + AI waypoint graph:
+    Meshes, MeshManifest Finds the imported WrenfieldMeshes and places copies of them
     House, HouseDetail   Farmhouse shell, rooms, furniture; trim, roof detail, clutter
     Outdoor              Porch, barn, coop, woodpile, story vehicles (rebuilt each restart)
-    Terrain              Ground, hills, pond, tracks, road (built once per server)
+    Terrain              Uses the imported landscape, or builds ground, hills, pond,
+                         tracks and road itself (once per server)
     Nature, Props        Trees, corn, reeds; windmill, silo, fences, poles (built once,
                          into workspace.Scenery)
     Vehicles, Wardrobe   Car/pickup builders; the hiding-spot wardrobes
     Build                Part helpers, plus Build.Animate to tag a model to Spin or Sway
-  Story/               Chapter1–4, Telephone, Props, Caught cinematic
+  Story/               Chapter1–4, Telephone, Props, Caught (the catch, caught screen,
+                       revive and checkpoint resume)
+  Passes.luau          Game pass ownership, purchases, revives left, invisibility timers
   Stalker.luau         The man: pathing on the waypoint graph, sight, chase
   Director.luau        Server → client commands (subtitles, choices, fades, camera)
   Session.luau         One playthrough's state and story helpers
@@ -133,7 +199,13 @@ src/client/            StarterPlayerScripts.Client
   CameraController     First-person camera, head bob, cutscene overrides, hide view
   Movement, Interactor, ViewModel (held items + flashlight), Effects (VHS), Audio
   Ambient              Animates models tagged Spin/Sway (windmill, swings, clock)
-  UI/                  HUD, phone, choice/narration/breath screens, menu, endings
+  PassesClient         Pass ownership, buy prompts, the G key, Unseen's timer and tint
+  TouchControls        Phone/tablet look-drag and on-screen buttons
+  InputState           Sprint, breath and look input shared by keyboard and touch
+  UI/                  HUD, phone, choice/narration/breath/caught screens, menu + pass
+                       store, endings
+assets/                3D models, landscape images and previews (see assets/README.md)
+tools/assetgen/        Python scripts that generate everything in assets/
 ```
 
 Most gameplay numbers (speeds, stamina, the stalker's sight range and chase speed, breath timing) are in `src/shared/Config.luau`.
@@ -153,4 +225,6 @@ Most gameplay numbers (speeds, stamina, the stalker's sight range and chase spee
 
 ## Status
 
-The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. Expect to adjust some positions, timings and AI tuning on a first run. If something errors, the Output window will show which script and line.
+The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. That includes the game passes, the caught screen, the checkpoints, the phone controls and the imported models and landscape.
+
+Expect to adjust some positions, timings and AI tuning on a first run. If something errors, the Output window will show which script and line.

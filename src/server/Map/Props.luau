@@ -6,6 +6,7 @@
 local Build = require(script.Parent.Build)
 local Nature = require(script.Parent.Nature)
 local Terrain = require(script.Parent.Terrain)
+local Meshes = require(script.Parent.Meshes)
 
 local Props = {}
 
@@ -215,6 +216,10 @@ local function roundBale(parent: Instance, x: number, z: number, yaw: number)
 end
 
 local function scarecrow(parent: Instance, base: CFrame)
+	-- The imported mesh when there is one (it faces -Z, like this part-built one).
+	if Meshes.Place("Scarecrow", parent, base) then
+		return
+	end
 	local model = Build.Model("Scarecrow", parent)
 	local function at(x: number, y: number, z: number): CFrame
 		return base * CFrame.new(x, y, z)
