@@ -32,7 +32,7 @@ They're low-poly (33,000 triangles in all, no model over 4,000) and share one 10
 
 ### Importing the models
 
-1. In Studio, open the place and go to **File → Import 3D**. (On older Studio versions it's in the **Avatar** tab as **Import 3D**.)
+1. In Studio, open the place and go to **File → Import** (older Studio versions call it **Import 3D**).
 2. Pick `assets/models/WrenfieldMeshes.glb`. If that doesn't work, pick `WrenfieldMeshes.obj` instead. The `.mtl` file and `WrenfieldAtlas.png` must be in the same folder.
 3. In the import window:
    - leave the scale at 1 (the models are already in studs);

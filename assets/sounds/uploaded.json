@@ -1,0 +1,277 @@
+{
+  "Bang": {
+    "assetId": "123975727193433",
+    "sha256": "d43dff41b91b74a287e283e6deada2eb382e42d4643c3269ba1b1a427a18ec8d",
+    "owner": "studio"
+  },
+  "Bleat": {
+    "assetId": "104400735221931",
+    "sha256": "4cdc1131958db3e07efbd35a6b9c99e888a597878fedc13fe262520c52258013",
+    "owner": "studio"
+  },
+  "CarEngine": {
+    "assetId": "86364881247150",
+    "sha256": "df80184f0e477a798253dd444a1b4cb76b12bd07eea5490f1e0bbedd66ca1665",
+    "owner": "studio"
+  },
+  "CarRadio": {
+    "assetId": "72856629891207",
+    "sha256": "b08cd439ba5b2d804c959f788bb0b692103510c66e78297fd2b0e49bf0b524ec",
+    "owner": "studio"
+  },
+  "ChaseMusic": {
+    "assetId": "117608641226991",
+    "sha256": "659ee2d2bbe278138d46cdc7ba885f67049cf891b38697e2567726708cf2d4ef",
+    "owner": "studio"
+  },
+  "ClothRustle": {
+    "assetId": "94750785482483",
+    "sha256": "301e59d3ce7ec90a966b2aae9d1708d9a850c5191e5080d6162005831bdd05b8",
+    "owner": "studio"
+  },
+  "Cluck": {
+    "assetId": "98814306212665",
+    "sha256": "ae2e040cd08fff05d4435c69addabb298853d9e7db69fd90812e9ea8ff356880",
+    "owner": "studio"
+  },
+  "Coyote": {
+    "assetId": "87239862496912",
+    "sha256": "cd2ec801606e1029b4662d14051b83b94a6b1eb9337bd4d5209b9847d33486b2",
+    "owner": "studio"
+  },
+  "Creak": {
+    "assetId": "100736160439854",
+    "sha256": "31ee2a12cbb908a4ef3658d1a56e1ae13ce42dd373378a7e8cbe2bab29f285ec",
+    "owner": "studio"
+  },
+  "Crow": {
+    "assetId": "71988212343924",
+    "sha256": "fcb9e8e27f11b6006083a48708d629ddbfaf87c7f20f5b33b7abf09738792998",
+    "owner": "studio"
+  },
+  "DialTone": {
+    "assetId": "110730161732846",
+    "sha256": "a2cb69f32c4d512516056331a37f3b94a403469d4726619b11db61995cea2b93",
+    "owner": "studio"
+  },
+  "DoorClose": {
+    "assetId": "74118371206702",
+    "sha256": "5b11395e3b26e7e2199e751a43b4d437e0a54b6ee7f05de97820e15b4b736882",
+    "owner": "studio"
+  },
+  "DoorLocked": {
+    "assetId": "123169285898533",
+    "sha256": "e1342ad75ca408b0710bc8cdf4ad22695ab8ffacd60d0bb8d6b76625035b0f44",
+    "owner": "studio"
+  },
+  "DoorOpen": {
+    "assetId": "97116809070373",
+    "sha256": "56e378cae094feb7fac0f5d1aaafb5674f1e8080096cab61666b07a90067c665",
+    "owner": "studio"
+  },
+  "Doorbell": {
+    "assetId": "121032253304174",
+    "sha256": "363d75861041dfce87b3271be2c8c0cf3ea7172d0df713140e65b429d0014f64",
+    "owner": "studio"
+  },
+  "DreadDrone": {
+    "assetId": "106050739536520",
+    "sha256": "117f01a5512697121c1d6fbcf254c911d281db119818333c7655eef86f3abcfa",
+    "owner": "studio"
+  },
+  "EngineCrank": {
+    "assetId": "120171772060039",
+    "sha256": "6dafa83d504ac1c8e2421ff7777a23c99fb552b6d2b9e21b9f4869d6d8401db1",
+    "owner": "studio"
+  },
+  "FireCrackle": {
+    "assetId": "70775469272374",
+    "sha256": "3b9643810401945401b1ed7f01e8644f0c4d8fbeabb8e401bd10a6c6a1468306",
+    "owner": "studio"
+  },
+  "Footsteps": {
+    "assetId": "123391251384743",
+    "sha256": "68bad1aa7fc2ab689e4cdc6d73b43a11eea96a1b9cc683286ca79484346123f2",
+    "owner": "studio"
+  },
+  "Gasp": {
+    "assetId": "139067801124209",
+    "sha256": "c35be0cc05e64c806499850f35fe679c6e361279f9e67d5f98706fa96abd5357",
+    "owner": "studio"
+  },
+  "Generator": {
+    "assetId": "82319362207645",
+    "sha256": "dde3ed8f82b89182a33708532fdcebb65487163da218b6aeb74cf8d19be16fc7",
+    "owner": "studio"
+  },
+  "GlassBreak": {
+    "assetId": "137097575995271",
+    "sha256": "3107791b3e7296412d2ed4ad3a486c4f5ee3c65d223f927c9be3c0ddb9c3e5df",
+    "owner": "studio"
+  },
+  "Hazards": {
+    "assetId": "139064660124679",
+    "sha256": "5ad93c13b6610c9cca67d47c3ee2495987bc83b7122e966e2ead017dcd62dadb",
+    "owner": "studio"
+  },
+  "Heartbeat": {
+    "assetId": "114020575770530",
+    "sha256": "5853ee93f72008b9845c43b2187594e6c8c0708bd5cf9b741f2f0060be5749fc",
+    "owner": "studio"
+  },
+  "Hens": {
+    "assetId": "113126710178238",
+    "sha256": "0183573a773594aea91dd23f64d292f0f302638b3c9cab513d064827d86e31ef",
+    "owner": "studio"
+  },
+  "HouseHum": {
+    "assetId": "97682172576628",
+    "sha256": "f70773ce40ddf938773176ad68e2cdbcffb795e3ada3f1096f2f1dc3238bf8e8",
+    "owner": "studio"
+  },
+  "Knock": {
+    "assetId": "99104125390239",
+    "sha256": "a0cc8b53767a0f2cdec443f84b664af7eb661a6776c1a1731be13d5bd0bf0373",
+    "owner": "studio"
+  },
+  "LandlineRing": {
+    "assetId": "90794694575976",
+    "sha256": "d60fe0243daf28307279c5b43337b4957d85d4394e99d3869c253058553552c7",
+    "owner": "studio"
+  },
+  "LanternCreak": {
+    "assetId": "118317748692645",
+    "sha256": "c23b844ec3acfaa65ddf27847ca842803a56b05b54746aae784d8993ea0794b3",
+    "owner": "studio"
+  },
+  "Lock": {
+    "assetId": "139769415029220",
+    "sha256": "39531e25d9d7dd9a949fa3d946d83fbcb555d9430b88862fddfbcc631e9bf3d1",
+    "owner": "studio"
+  },
+  "MachineBeep": {
+    "assetId": "131644058027607",
+    "sha256": "cbdee5ee4758272682276d4bec60fdf204b022a85757a38aa3c17c68f2edbcda",
+    "owner": "studio"
+  },
+  "Match": {
+    "assetId": "91776159917884",
+    "sha256": "d8ec4db9057edbae0aaad44340c29981ff81ac6a38f150d2662f1681d8bff0d3",
+    "owner": "studio"
+  },
+  "Microwave": {
+    "assetId": "94721930336595",
+    "sha256": "050ddae31c3cd70d54729db74cd81a2a1cb02a007f8b44ebfdb5532c13c39f71",
+    "owner": "studio"
+  },
+  "MicrowaveDing": {
+    "assetId": "112792210071105",
+    "sha256": "ab7ec1610467c4e6682967c2305d5a376ce3032d3bda0605900866a0635a578e",
+    "owner": "studio"
+  },
+  "Moo": {
+    "assetId": "115173834921761",
+    "sha256": "f15e6923abe87dfaf6ffc8ce70b2ed5959b541a2a83e526cce6b72afd0ad8b1b",
+    "owner": "studio"
+  },
+  "NightAmbience": {
+    "assetId": "101723887267505",
+    "sha256": "08fe8e9fe5c33804984e38aeb19fdc669ffed49c573122d8f601bfb2a7a2b84d",
+    "owner": "studio"
+  },
+  "Owl": {
+    "assetId": "75714109567308",
+    "sha256": "8b0db2474dd2541c4a401f4caf9cbf7bd5c57b903fc1633d918a2531cbc6414c",
+    "owner": "studio"
+  },
+  "PhoneBuzz": {
+    "assetId": "72012133059639",
+    "sha256": "6fb52cbf8f1b4ea129b85a3947e2b036f023f2a00efc11900a0206800e880ecc",
+    "owner": "studio"
+  },
+  "PhoneRing": {
+    "assetId": "135949736497711",
+    "sha256": "ea226061c561bd6b7826479d3d02357f03206c2594c30273d455b1f058ab287a",
+    "owner": "studio"
+  },
+  "PickUp": {
+    "assetId": "120147075027151",
+    "sha256": "0eed612592af093fb4977bb18b7dfa9fc49b082dea0f9edde060a5dfcd6b2aa6",
+    "owner": "studio"
+  },
+  "PourFood": {
+    "assetId": "125318281366038",
+    "sha256": "848e8690f69c99c9b2168ed108d8fca38781b979ae3261575c35f84252b2e6ce",
+    "owner": "studio"
+  },
+  "PowerDown": {
+    "assetId": "103657561558802",
+    "sha256": "f912ae78693f74ef7c476f461905ed52f5c287d78d948eeee9e87c66bbfcca29",
+    "owner": "studio"
+  },
+  "PowerUp": {
+    "assetId": "127763216739541",
+    "sha256": "45e80f6a4419524202710a1a51ef026d82bb42641fdcf44f344e7e0642d4c337",
+    "owner": "studio"
+  },
+  "PullCord": {
+    "assetId": "99591889695413",
+    "sha256": "46cfa4281c64b580f009805fc34bf374d8a4419221f70ce671be1e8afd65c88d",
+    "owner": "studio"
+  },
+  "RadioStatic": {
+    "assetId": "137796593756516",
+    "sha256": "55757667be046e07e5253e29ea0456308276a27464ecb5f0b39ba98fcef9d3f7",
+    "owner": "studio"
+  },
+  "Rain": {
+    "assetId": "81208820715013",
+    "sha256": "46147bb716216a13b3230bcdf34e348d6761bfc9a6ce28e7c87614f3f493e616",
+    "owner": "studio"
+  },
+  "Rooster": {
+    "assetId": "101535965882769",
+    "sha256": "e86cf998373b32753cfbf6ef46f4d4cf809e3a7d2e432e3b3a349dd2aeee128c",
+    "owner": "studio"
+  },
+  "Siren": {
+    "assetId": "107673649974931",
+    "sha256": "970e1917866856f4c4a70131411f0e394d8f0a9a11702f1e49d8c10efe7e5ed3",
+    "owner": "studio"
+  },
+  "Stinger": {
+    "assetId": "82865913537831",
+    "sha256": "340e3cb1328236097d272f41907ba5f06cc31ac88c1ad5a802a98393f0bb175f",
+    "owner": "studio"
+  },
+  "TVStatic": {
+    "assetId": "100327584870492",
+    "sha256": "c0938ae095de1fe0793f9fd9125eb24643a413596f3e59ded2468cbed755285c",
+    "owner": "studio"
+  },
+  "TireBlowout": {
+    "assetId": "77254268798228",
+    "sha256": "d018fac4c1f99fb2fc53aa86b6e1dc9acb63dd42c4b9f6b9987b0decbf798372",
+    "owner": "studio"
+  },
+  "TruckIdle": {
+    "assetId": "92679613226256",
+    "sha256": "9d34e07cb1796891514f4a52b08de55923bf3b6c7776365b632a5af4b85ea51f",
+    "owner": "studio"
+  },
+  "Whinny": {
+    "assetId": "112217555807925",
+    "sha256": "a26edbeb139c59bf3574f007b9c3991c825a4607b47ce4d60347f0577b941f82",
+    "owner": "studio"
+  },
+  "Whistle": {
+    "assetId": "113280740226681",
+    "sha256": "e43b496a414fc7b9ee851479e5a227944eb4667d061341e9acf11d560125ee86",
+    "owner": "studio"
+  },
+  "WindAmbience": {
+    "assetId": "105499008651384",
+    "sha256": "935709c44e69f56402eca7669eb93bd1a4281858f97f48a637b1eb35c2bf8a14",
+    "owner": "studio"
+  }
+}

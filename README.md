@@ -83,7 +83,7 @@ Open `build/TOLD_IN_THE_DARK.rbxlx` in Studio and press **Play**.
 
 [`assets/README.md`](assets/README.md) has the steps. In short:
 
-- **Models.** Use File → Import 3D with `assets/models/WrenfieldMeshes.glb`, and put the `WrenfieldMeshes` model in ServerStorage.
+- **Models.** Use File → Import with `assets/models/WrenfieldMeshes.glb`, and put the `WrenfieldMeshes` model in ServerStorage.
 - **Landscape.** In the Terrain Editor's Import tab, load `heightmap.png` and `colormap.png` at Position `30, 13.5, 0` and Size `1024, 51, 1024`.
 - **Then save the place.**
 

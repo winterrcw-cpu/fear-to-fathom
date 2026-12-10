@@ -39,8 +39,8 @@ after upload. Options:
 
 ## Uploading them by hand
 
-1. In Studio, open **View → Asset Manager** and use **Bulk Import** to import the `.ogg` files.
-2. Right-click each one → **Copy Asset ID**.
+1. In Studio, open **Window → Asset Manager** (or **Home tab → Asset Manager**), click **Import** and pick the `.ogg` files.
+2. Right-click each one → **Copy Asset ID**. (In list view you can also select them all and copy the table of names and IDs.)
 3. Paste it into the matching entry in `src/shared/Sounds.luau`, as `Id = "rbxassetid://<number>"`.
 
 ## Changing or adding a sound
