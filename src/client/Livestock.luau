@@ -141,13 +141,23 @@ local function penKey(a: Animal): string
 	return if a.PenMin then string.format("%s@%.1f,%.1f", a.Species, a.PenMin.X, a.PenMin.Y) else a.Model.Name
 end
 
+local pending: { [Model]: boolean } = {}
+
 local function track(inst: Instance)
-	if not inst:IsA("Model") or animals[inst] then
+	if not inst:IsA("Model") or animals[inst] or pending[inst] then
 		return
 	end
 	local model = inst :: Model
-	local root = model.PrimaryPart or model:FindFirstChild("Root")
-	if not root or not root:IsA("BasePart") then
+	-- The tag can arrive before all of the rig's parts have: wait for them.
+	pending[model] = true
+	local want = attr(model, "JointCount", 0) + 1
+	local waited = 0
+	while #model:GetChildren() < want and waited < 15 and model.Parent do
+		waited += task.wait(0.25)
+	end
+	pending[model] = nil
+	local root = model:FindFirstChild("Root")
+	if not root or not root:IsA("BasePart") or not model.Parent then
 		return
 	end
 	local species = attr(model, "Species", "Cow")
@@ -686,9 +696,11 @@ function Livestock.Start()
 	end
 	started = true
 	for _, inst in CollectionService:GetTagged("Livestock") do
-		track(inst)
+		task.spawn(track, inst)
 	end
-	CollectionService:GetInstanceAddedSignal("Livestock"):Connect(track)
+	CollectionService:GetInstanceAddedSignal("Livestock"):Connect(function(inst)
+		task.spawn(track, inst)
+	end)
 
 	local clock = 0
 	RunService.RenderStepped:Connect(function(dt)

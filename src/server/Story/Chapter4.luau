@@ -67,13 +67,13 @@ local CHECKPOINTS: { [string]: { Spot: string, Look: string, Him: string, HimFac
 }
 
 local TAUNTS = {
-	"Come on out. I just wanna talk.",
-	"I saw your little red car. Real nice.",
-	"Walt's grandkid, huh? You got his eyes. I saw 'em from the trees.",
+	"Come on out, darlin'. I just wanna talk.",
+	"I saw your little red car. Real nice. Shame about the tire.",
+	"Walt and June didn't like hide and seek neither.",
 	"Nobody's coming out here. You know that, right?",
-	"I've been real patient.",
-	"I been sleeping in that barn all week. Your granddad never even noticed.",
-	"I just need the truck keys. That's all. Then I'm gone.",
+	"You went in my room. I know you did. You touched my things.",
+	"Them nails took me all afternoon, you know. Just for you.",
+	"I got a picture of you already. I want one more.",
 }
 
 type Outcome = "Caught" | "Survived"
@@ -110,7 +110,7 @@ return function(S: Session, entry: string): string
 			task.wait(math.random(9, 14))
 			if not S.Flags.Paused then
 				i = i % #order + 1
-				S:SayAsync("Man", order[i])
+				S:SayAsync("Dale", order[i])
 			end
 		end
 	end)
@@ -129,7 +129,7 @@ return function(S: Session, entry: string): string
 		if playerSpotKey() ~= key or S.Player:GetAttribute("Invisible") then
 			Audio.Play("DoorOpen", spot.Front.Position + Vector3.new(0, 4, 0), 0.6)
 			task.wait(1.4)
-			S:SayAsync("Man", "Hm.", 1.2)
+			S:SayAsync("Dale", "Hm.", 1.2)
 			return "Survived"
 		end
 		-- He's right outside the slats.
@@ -140,17 +140,17 @@ return function(S: Session, entry: string): string
 		}, Config.BreathCapacity + 5, false)
 		S:Loop("Heartbeat", false)
 		if S.FlashlightOn then
-			S:SayAsync("Man", "...There's a light in there.", 2)
+			S:SayAsync("Dale", "...There's a light in there.", 2)
 			task.wait(1)
 			return "Caught"
 		end
 		if held ~= true then
 			task.wait(0.4)
-			S:SayAsync("Man", "There you are.", 2)
+			S:SayAsync("Dale", "There you are.", 2)
 			task.wait(0.6)
 			return "Caught"
 		end
-		S:SayAsync("Man", "...", 1.5)
+		S:SayAsync("Dale", "...", 1.5)
 		task.wait(1.5)
 		S.Flags.SurvivedCheck = true
 		return "Survived"
@@ -173,7 +173,7 @@ return function(S: Session, entry: string): string
 				return "Survived"
 			end
 			S:Loop("ChaseMusic", true)
-			S:SayAsync("Man", "There you are!", 1.5)
+			S:SayAsync("Dale", "There you are!", 1.5)
 			local result = man:Chase(S.Player, flashlight, 4)
 			S:Loop("ChaseMusic", false, 2)
 			if result == "Caught" then
@@ -184,7 +184,7 @@ return function(S: Session, entry: string): string
 				if key then
 					man:GoTo(spots[key].SearchPoint)
 					man:Face(spots[key].Front.Position)
-					S:SayAsync("Man", "I saw that.", 1.5)
+					S:SayAsync("Dale", "I saw that.", 1.5)
 					task.wait(0.8)
 				end
 				return "Caught"
@@ -279,7 +279,7 @@ return function(S: Session, entry: string): string
 		Audio.Play("Siren", police.Parts.Body)
 		S:Sound("Siren")
 		task.wait(1.5)
-		S:Say("Man", "...!")
+		S:Say("Dale", "...!")
 		man:SetSpeed(Config.StalkerChaseSpeed)
 		S:Spawn(function()
 			-- Out the way he came in.
@@ -302,15 +302,19 @@ return function(S: Session, entry: string): string
 		S:WaitUntil(function()
 			return not S.Player:GetAttribute("Hidden") or os.clock() - start > 25
 		end)
-		S:Say("Deputy", "Hey. Hey, you're okay. You called in about the man at the door?")
+		S:Say("Deputy", "Hey. Hey, you're okay. You're the one who called from the Wren place?")
 		S:Say("Deputy", "We've got two more cars coming. He won't get far on foot.")
+		if S.Flags.FoundTrophies then
+			S:Choice({ "\"There's a room in the barn. You need to see what's in it.\"" })
+			S:Say("Deputy", "...Show me.")
+		end
 		task.wait(1)
 		S:Fade(true, 3)
 		return "BlueLights"
 	end
 
-	-- Nobody's coming. He gives up, takes Grandpa's truck and leaves.
-	S:Say("Man", "...Fine. Keep your secrets.")
+	-- Nobody's coming. He gives up, takes Walt's truck and leaves.
+	S:Say("Dale", "...Fine. You keep hidin'. I know where you broke down.")
 	man:SetSpeed(Config.StalkerWalkSpeed)
 	S:Spawn(function()
 		man:GoTo("LR_Front")
@@ -324,7 +328,7 @@ return function(S: Session, entry: string): string
 	Audio.Play("TruckIdle", R.WaltTruck.Parts.Hood.Position)
 	task.wait(2)
 	R.WaltTruck.Model.Parent = nil
-	S:Think("An engine. Grandpa's truck.")
+	S:Think("An engine. Walt's truck.")
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)
 	Atmosphere.Apply("Dawn")

@@ -163,6 +163,12 @@ local function at(x: number, y: number, z: number, pitch: number?, roll: number?
 end
 
 local function finish(rig: Rig): Model
+	-- So a client can tell when the whole rig has arrived.
+	local count = 0
+	for _ in rig.Joints do
+		count += 1
+	end
+	rig.Model:SetAttribute("JointCount", count)
 	CollectionService:AddTag(rig.Model, "Livestock")
 	return rig.Model
 end

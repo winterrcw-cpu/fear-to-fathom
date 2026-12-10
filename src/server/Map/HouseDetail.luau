@@ -308,7 +308,7 @@ local function livingRoom(f: Instance)
 	clutter(f, "InnerSill", Vector3.new(6.2, 0.18, 0.5), CFrame.new(-24, FLOOR + 2.91, -19.3), Color3.fromRGB(226, 222, 210), M.Wood)
 end
 
-local function kitchen(f: Instance)
+local function kitchen(f: Instance, refs: { [string]: any })
 	local cab = Color3.fromRGB(150, 118, 84)
 	local door = Color3.fromRGB(164, 130, 94)
 	-- Upper cabinets either side of the window (the window is x 13.5..18.5, the fridge from 26.7).
@@ -356,8 +356,10 @@ local function kitchen(f: Instance)
 		Build.Ball(Vector3.new(17.4 + (i - 2) * 0.35, FLOOR + 3.45, -8.9 + (i % 2) * 0.2), 0.42, props(f, "Apple", c, M.SmoothPlastic, SOFT))
 	end
 
-	-- October 2006 on the wall by the pantry.
-	local cal = clutter(f, "Calendar", Vector3.new(1.6, 2.3, 0.04), CFrame.new(17.6, FLOOR + 6.0, -0.27), Color3.fromRGB(236, 232, 222), M.SmoothPlastic)
+	-- October 2006 on the wall by the pantry. Someone crossed off every day up to the 8th, then
+	-- stopped. Today is Friday the 13th.
+	local cal = box(f, "Calendar", Vector3.new(1.6, 2.3, 0.04), CFrame.new(17.6, FLOOR + 6.0, -0.27), Color3.fromRGB(236, 232, 222), M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	refs.Calendar = cal
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = Enum.NormalId.Front
 	gui.CanvasSize = Vector2.new(160, 230)
@@ -396,6 +398,17 @@ local function kitchen(f: Instance)
 		cell.Text = tostring(day)
 		cell.LayoutOrder = day
 		cell.Parent = grid
+		if day <= 8 then
+			local cross = Instance.new("TextLabel")
+			cross.Size = UDim2.fromScale(1.1, 1.1)
+			cross.Position = UDim2.fromScale(-0.05, -0.05)
+			cross.BackgroundTransparency = 1
+			cross.Font = Enum.Font.PermanentMarker
+			cross.TextScaled = true
+			cross.TextColor3 = Color3.fromRGB(150, 30, 30)
+			cross.Text = "X"
+			cross.Parent = cell
+		end
 	end
 end
 
@@ -527,6 +540,77 @@ local function bedrooms(f: Instance)
 	Build.Rod(Vector3.new(28.3, FLOOR + 0.9, 11.7), Vector3.new(28.9, FLOOR + 1.6, 11.5), 0.05, props(f, "KnittingNeedle", Color3.fromRGB(200, 200, 200), M.Metal, SOFT))
 end
 
+-- What the Wrens left behind ---------------------------------------------------------------
+
+local PAPER = Color3.fromRGB(226, 220, 204)
+local INK = Color3.fromRGB(34, 30, 28)
+
+-- A SurfaceGui with a few lines of text, top to bottom, on one face of a part.
+local function page(part: BasePart, face: Enum.NormalId, canvas: Vector2, lines: { { Text: string, Size: number, Font: Enum.Font?, Colour: Color3? } })
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.CanvasSize = canvas
+	gui.LightInfluence = 1
+	gui.Parent = part
+	local list = Instance.new("UIListLayout")
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list.Padding = UDim.new(0.01, 0)
+	list.Parent = gui
+	for i, line in lines do
+		local label = Instance.new("TextLabel")
+		label.LayoutOrder = i
+		label.Size = UDim2.fromScale(0.92, line.Size)
+		label.BackgroundTransparency = 1
+		label.Font = line.Font or Enum.Font.Garamond
+		label.TextScaled = true
+		label.TextWrapped = true
+		label.TextColor3 = line.Colour or INK
+		label.Text = line.Text
+		label.Parent = gui
+	end
+end
+
+local function clues(f: Instance, refs: { [string]: any })
+	-- Last week's paper, left open on the kitchen table.
+	local paper = box(f, "Newspaper", Vector3.new(1.7, 0.04, 1.2), CFrame.new(14.4, FLOOR + 3.03, -8.9) * CFrame.Angles(0, math.rad(-14), 0), PAPER, M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	page(paper, Enum.NormalId.Top, Vector2.new(170, 120), {
+		{ Text = "HOLLIS COUNTY HERALD", Size = 0.13, Font = Enum.Font.Antique },
+		{ Text = "THIRD DRIVER MISSING ON COUNTY ROAD 9", Size = 0.28, Font = Enum.Font.SourceSansBold },
+		{ Text = "Car found abandoned, tire flat. Sheriff: \"If you break down, stay in your vehicle.\"", Size = 0.3 },
+	})
+	refs.Newspaper = paper
+
+	-- June's note on the fridge door.
+	local note = box(f, "FridgeNote", Vector3.new(0.95, 1.15, 0.03), CFrame.new(28.7, FLOOR + 5.5, -16.47) * CFrame.Angles(0, 0, math.rad(4)), Color3.fromRGB(240, 226, 150), M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	box(f, "Magnet", Vector3.new(0.22, 0.22, 0.08), CFrame.new(28.7, FLOOR + 6.02, -16.43), Color3.fromRGB(170, 40, 36), M.SmoothPlastic, NOHIT)
+	page(note, Enum.NormalId.Back, Vector2.new(95, 115), {
+		{ Text = "Walt -", Size = 0.16, Font = Enum.Font.IndieFlower },
+		{ Text = "I want that man GONE. He was in the yard again last night watching the house.", Size = 0.66, Font = Enum.Font.IndieFlower },
+		{ Text = "- J", Size = 0.12, Font = Enum.Font.IndieFlower },
+	})
+	refs.FridgeNote = note
+
+	-- Supper plates nobody cleared, days old.
+	local plates = Build.Model("OldPlates", f)
+	for i, x in { 21.2, 22.0 } do
+		local plate = upright(plates, "Plate", 1.15, 0.06, Vector3.new(x, FLOOR + 3.645 + (i - 1) * 0.07, -18.9 + (i - 1) * 0.15), Color3.fromRGB(226, 224, 216), M.SmoothPlastic, { CanCollide = false })
+		if i == 1 then
+			plates.PrimaryPart = plate
+		end
+	end
+	for _, food in { { 21.0, -18.8, Color3.fromRGB(86, 96, 58) }, { 21.5, -19.1, Color3.fromRGB(110, 92, 60) }, { 22.1, -18.7, Color3.fromRGB(70, 84, 62) } } do
+		box(plates, "Mold", Vector3.new(0.4, 0.06, 0.35), CFrame.new(food[1] :: number, FLOOR + 3.76, food[2] :: number), food[3] :: Color3, M.Sand, NOHIT)
+	end
+	upright(plates, "Coffee", 0.45, 0.5, Vector3.new(20.4, FLOOR + 3.645, -19.3), Color3.fromRGB(230, 226, 214), M.SmoothPlastic, NOHIT)
+	refs.OldPlates = plates.PrimaryPart
+
+	-- Walt's farm diary on the nightstand. The last entry is the 8th.
+	local diary = box(f, "Journal", Vector3.new(0.8, 0.14, 1.05), CFrame.new(17.05, FLOOR + 2.27, 18.05) * CFrame.Angles(0, math.rad(-8), 0), Color3.fromRGB(70, 60, 46), M.Fabric, { CanCollide = false })
+	box(f, "JournalPages", Vector3.new(0.74, 0.1, 1.0), diary.CFrame * CFrame.new(0.03, 0, 0), Color3.fromRGB(222, 214, 192), M.SmoothPlastic, NOHIT)
+	refs.Journal = diary
+end
+
 function HouseDetail.Build(map: Instance, refs: { [string]: any })
 	local house = map:FindFirstChild("House")
 	assert(house, "HouseDetail.Build needs House.Build to run first")
@@ -535,10 +619,11 @@ function HouseDetail.Build(map: Instance, refs: { [string]: any })
 
 	refs.ChimneySmoke = exterior(house)
 	livingRoom(detail)
-	kitchen(detail)
+	kitchen(detail, refs)
 	hallway(detail)
 	bathroom(detail)
 	bedrooms(detail)
+	clues(detail, refs)
 end
 
 return HouseDetail

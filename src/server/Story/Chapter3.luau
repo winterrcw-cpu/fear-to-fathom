@@ -1,6 +1,7 @@
 --!strict
--- Chapter 3: 1:17 AM. Three knocks. A man on the porch asks to use the phone.
--- Then the power dies, and the generator is in the barn.
+-- Chapter 3: 1:17 AM. Three knocks. Dale, the hired man, is on the porch, and he's seen the
+-- little red car out on the road. Then the power dies, and the generator is in the barn,
+-- beside the room he keeps padlocked.
 --
 -- Returns one of:
 --   "WrongDoor"                       you let him in
@@ -55,9 +56,9 @@ local function breakIn(S: Session, doorId: string): string
 			end
 			task.wait(0.9)
 		end
-		S:Say("Man", "I know you're in there!")
+		S:Say("Dale", "I know you're in there, darlin'!")
 		task.wait(1.2)
-		S:Say("Man", "Fine.")
+		S:Say("Dale", "Fine.")
 		S:Objective("hide", "Hide")
 		man:SetSpeed(Config.StalkerWalkSpeed + 2)
 		man:GoTo("GuestOut")
@@ -105,7 +106,7 @@ local function pursue(S: Session): string
 				if not announced then
 					announced = true
 					man:Face(S:Position())
-					S:SayAsync("Man", "Hey!", 1.5)
+					S:SayAsync("Dale", "Hey!", 1.5)
 					S:Loop("ChaseMusic", true)
 					task.wait(0.9)
 				end
@@ -172,6 +173,55 @@ local function pursue(S: Session): string
 	return "Caught"
 end
 
+-- His room. The padlock's hanging open now: he came in here before he cut the power. The gas
+-- can is in here, and so is everything he's taken.
+local function tackRoom(S: Session)
+	local R = S.Refs
+	S:ThinkAsync("That back room had a padlock on it. It's hanging open.")
+
+	local function look(part: Instance?, flag: string, thought: string)
+		if part then
+			Interaction.Register(part, "Look", function()
+				S.Flags[flag] = true
+				S:ThinkAsync(thought)
+			end)
+		end
+	end
+	look(R.TrophyWall, "SawWall", "Polaroids. Dozens. People standing by their cars on the side of a road. Smiling, like someone stopped to help.")
+	look(R.Purse, "SawPurse", "A woman's purse. There's a wallet in it. June Wren.")
+	look(R.WaltCap, "SawCap", "\"WREN FARM.\" Walt's cap. It's just... sitting here.")
+	look(R.Camera, "SawCamera", "An instant camera. There's a fresh pack of film in it.")
+	look(R.Plates, "SawPlates", "License plates. Ohio. Iowa. Texas. Eleven of them.")
+	look(R.Wallets, "SawWallets", "A crate full of wallets. I'm not touching them.")
+	look(R.KeyBoard, "SawKeys", "Car keys. Dozens. Every one with a different keychain.")
+	look(R.RoadMap, "SawMap", "County Road 9. Little red X's all along it. One of them says WREN.")
+	look(R.ClothesPile, "SawClothes", "Clothes. A windbreaker, sneakers... a denim jacket with a Dayton patch on it.")
+
+	-- Walking in.
+	S:WaitUntil(function()
+		return S:InZone(R.TackZone)
+	end)
+	S:Freeze(true)
+	local wall = R.TrophyWall :: BasePart?
+	if wall then
+		S:LookAt(wall.Position, 1.4)
+	end
+	S:Sound("Stinger")
+	task.wait(1.2)
+	S:Think("Oh my god.")
+	S:Think("Licenses. Photos. All these people.")
+	S:Think("That's a map of the county road. He marked where they... where they broke down.")
+	local nails = R.NailBox :: BasePart?
+	if nails then
+		S:LookAt(nails.Position, 1)
+	end
+	S:Think("Roofing nails. Like the ones in my tire.")
+	S:Think("He made them break down. He made ME break down.")
+	S.Flags.FoundTrophies = true
+	S:Freeze(false)
+	S:Objective("gas", "Take the gas can and get out")
+end
+
 return function(S: Session): string
 	local R = S.Refs
 	local man = S:GetStalker()
@@ -210,7 +260,8 @@ return function(S: Session): string
 				S:Freeze(true)
 				S:CameraOverride(R.Spawns.Peephole, 105)
 				S.Flags.UsedPeephole = true
-				S:Think("A man. Forties, maybe. Ball cap. I've never seen him before.")
+				S:Think("A tall man in a straw hat. Overalls. Just standing there, smiling at the door.")
+				S:Think(if S.Flags.HeardAboutDale then "...Dale." else "Is that the man from the trees?")
 				task.wait(0.5)
 				S:CameraOverride(nil)
 				lookedThrough = true
@@ -241,10 +292,11 @@ return function(S: Session): string
 	S:Freeze(true)
 	S:CameraOverride(nil)
 	S:LookAt(frontPanel.Position + Vector3.new(0, 1, 0), 0.8)
-	S:Say("Man", "Hello? ...Sorry. I know it's late.")
-	S:Say("Man", "My truck slid into the ditch out on the county road. Phone's got no signal out here.")
-	S:Say("Man", "Could I come in and use your phone? I'll only be a minute.")
-	local choice = S:Choice({ "\"Sure. Come on in.\"", "\"I'll call someone for you. Just wait there.\"", "[Stay quiet]" }, nil, nil, 15)
+	S:Say("Man", "Evenin'. ...Sorry. I know it's late.")
+	S:Say("Man", "Saw a little red car broke down out on the road. That yours?")
+	S:Say("Dale", "Name's Dale. I work for Walt. Help out around the place.")
+	S:Say("Dale", "Why don't you let me in, now. Gettin' cold out here.")
+	local choice = S:Choice({ "\"Okay. Come in.\"", "\"I already called someone. They're on their way.\"", "[Stay quiet]" }, nil, nil, 15)
 
 	if choice == 1 then
 		-- Ending: Wrong Door.
@@ -256,18 +308,17 @@ return function(S: Session): string
 		Doors.Open("Front", 0.8)
 		man:MoveTo(Vector3.new(-12, 1, -17.5), { Radius = 1 })
 		man:Face(S:Position())
-		S:Say("Man", "Thanks. Real kind of you.")
-		S:Say("Man", "Phone in the kitchen?")
+		S:Say("Dale", "Thank you kindly.")
 		man:Face(S:Position())
 		task.wait(0.8)
-		S:Say("Man", "Your grandparents home?")
-		local c = S:Choice({ "\"They're asleep upstairs.\"", "\"It's just me tonight.\"" })
+		S:Say("Dale", "Walt and June home?")
+		local c = S:Choice({ "\"They're asleep in the back.\"", "\"It's just me tonight.\"" })
 		if c == 1 then
-			S:Say("Man", "Upstairs.")
-			S:Say("Man", "Funny. This house ain't got an upstairs.")
+			S:Say("Dale", "Asleep.")
+			S:Say("Dale", "...No. They ain't.")
 		else
-			S:Say("Man", "Just you.")
-			S:Say("Man", "...Okay.")
+			S:Say("Dale", "Just you.")
+			S:Say("Dale", "...That's good.")
 		end
 		Doors.Close("Front", 0.4)
 		Doors.SetLocked("Front", true)
@@ -276,28 +327,29 @@ return function(S: Session): string
 		Caught.Play(S)
 		return "WrongDoor"
 	elseif choice == 2 then
-		S:Say("Man", "No, no. Don't wake anybody up on my account.")
-		S:Say("Man", "Walt home? Me and Walt go way back.")
-		local c = S:Choice({ "\"He's asleep.\"", "\"He's in the hospital.\"", "[Say nothing]" }, nil, nil, 12)
+		S:Say("Dale", "Called someone. Huh.")
+		S:Say("Dale", "Ain't nobody coming out this far. Not this late.")
+		S:Say("Dale", "Walt say you could stay here?")
+		local c = S:Choice({ "\"June said it was fine.\"", "\"Walt did.\"", "[Say nothing]" }, nil, nil, 12)
 		if c == 1 then
-			S:Say("Man", "...Sure he is.")
+			S:Say("Dale", "June said that.")
+			task.wait(1.2)
+			S:Say("Dale", "...June did.")
 		elseif c == 2 then
-			S.Flags.ToldAlone = true
-			S:Say("Man", "Hospital. Huh.")
-			S:Say("Man", "Sorry to hear that.")
+			S:Say("Dale", "...Sure he did.")
 		else
-			S:Say("Man", "...")
+			S:Say("Dale", "...")
 		end
-		S:Say("Man", "Alright. I'll walk on up to the Pruitt place. Night, now.")
+		S:Say("Dale", "Well. I'll be out in the barn. If you need anything.")
 		walkAway(S)
 	else
 		Audio.Play("Knock", frontPanel)
 		task.wait(1)
-		S:Say("Man", "I can see the light on in there.")
+		S:Say("Dale", "I can see the light on in there, darlin'.")
 		local front = S:Door("Front")
 		if not front.Locked then
 			-- He just walks in.
-			S:Say("Man", "...Door's open.")
+			S:Say("Dale", "...Door's open.")
 			S:Freeze(false)
 			Doors.Open("Front", 0.6)
 			S:Sound("Stinger")
@@ -306,7 +358,7 @@ return function(S: Session): string
 		end
 		Audio.Play("DoorLocked", frontPanel)
 		task.wait(1.2)
-		S:Say("Man", "Okay. Okay.")
+		S:Say("Dale", "Okay. Okay. I got all night.")
 		walkAway(S)
 	end
 	S:Freeze(false)
@@ -314,6 +366,7 @@ return function(S: Session): string
 	task.wait(2.5)
 	S:Think("He's not walking toward the road.")
 	S:Think("He's walking toward the barn.")
+	S:Think("He lives here. He's been out there the whole time.")
 	S:Objective("locks", "Make sure the doors are locked")
 	S:ThinkAsync("Should I call someone? There's a phone in the kitchen.")
 
@@ -332,19 +385,26 @@ return function(S: Session): string
 	S:Loop("HouseHum", false)
 	S.Flags.LineDead = true
 	R.LoftLantern.Enabled = true
+	-- He's been in his room: the padlock's left hanging open.
+	Doors.SetLocked("Tack", false)
+	local padlock = R.TackPadlock :: Model?
+	if padlock then
+		padlock:PivotTo(padlock:GetPivot() * CFrame.new(0, -0.45, 0) * CFrame.Angles(0, 0, math.rad(35)))
+	end
 	S:Shake(0.15, 0.4)
 	task.wait(1.2)
 	S:Think("No. No, no, no.")
 	S:Loop("DreadDrone", true, 4)
 
 	S:Objective("flashlight", "Find a flashlight")
-	S:Think("Gran keeps a flashlight in the kitchen drawer.")
+	S:Think("There's always a flashlight in the kitchen drawer. Always.")
 	S:Await(R.Drawer, "Search the drawer")
 	S.Player:SetAttribute("HasFlashlight", true)
 	S:Notify("Flashlight")
 	S:Hint("Press F to turn the flashlight on and off", 7)
 	task.wait(1)
-	S:Think("The generator. Gran said it's got gas.")
+	S:Think("The generator. In the back of the barn.")
+	S:Think("Which is where he went.")
 	S:Objective("power", "Start the generator in the barn")
 
 	-- Barn: optional things to find in the loft.
@@ -367,7 +427,7 @@ return function(S: Session): string
 		S:Spawn(function()
 			S:Hold("Photo")
 			S:Think("A Polaroid. It's still a little tacky.")
-			S:Think("That's my car. In the driveway. Today.")
+			S:Think("That's me. Walking up the driveway. Today.")
 			S:Sound("Stinger")
 			task.wait(1)
 			S:Hold(nil)
@@ -379,8 +439,9 @@ return function(S: Session): string
 	end)
 	S:ThinkAsync("Okay. Generator's in the back corner.")
 	S:Await(R.Generator, "Start the generator")
-	S:Think("The tank's bone dry. Gran said it was full...")
+	S:Think("The tank's bone dry.")
 	S:Objective("gas", "Find gas for the generator")
+	tackRoom(S)
 	S:Await(R.GasCan, "Take gas can", S:HandsFree())
 	R.GasCan.Transparency = 1
 	S:Hold("GasCan")

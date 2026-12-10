@@ -1,5 +1,6 @@
 --!strict
--- Small optional interactions that make the house feel lived in.
+-- Small optional interactions that make the house feel lived in, and lived in until very
+-- recently.
 
 local Server = script.Parent.Parent
 local Session = require(Server.Session)
@@ -13,34 +14,45 @@ local Props = {}
 function Props.Setup(S: Session)
 	local R = S.Refs
 
-	-- The TV: static and a blue glow.
+	-- The TV: static and a blue glow. Somebody left it on, and it's been on ever since; you can
+	-- hear it from the porch.
 	local tvOn = false
-	Interaction.Register(R.TVScreen, "Turn on TV", function()
-		if S.Flags.Power == false then
-			S:ThinkAsync("No power.")
-			return
-		end
-		tvOn = not tvOn
-		Interaction.SetPrompt(R.TVScreen, if tvOn then "Turn off TV" else "Turn on TV")
-		Audio.Loop("TVStatic", R.TVScreen, tvOn)
-		R.TVScreen.Material = if tvOn then Enum.Material.Neon else Enum.Material.Glass
-		R.TVScreen.Color = if tvOn then Color3.fromRGB(70, 90, 120) else Color3.fromRGB(18, 20, 22)
-		if tvOn then
-			S:ThinkAsync("Three channels and they're all infomercials.")
+	local function setTV(on: boolean)
+		tvOn = on
+		Interaction.SetPrompt(R.TVScreen, if on then "Turn off TV" else "Turn on TV")
+		Audio.Loop("TVStatic", R.TVScreen, on)
+		R.TVScreen.Material = if on then Enum.Material.Neon else Enum.Material.Glass
+		R.TVScreen.Color = if on then Color3.fromRGB(70, 90, 120) else Color3.fromRGB(18, 20, 22)
+		if on then
 			S:Spawn(function()
 				while tvOn and S.Alive and S.Flags.Power ~= false do
 					R.TVLight.Brightness = 0.6 + math.random() * 0.8
 					task.wait(0.12 + math.random() * 0.25)
 				end
 				R.TVLight.Brightness = 0
+				if tvOn and S.Flags.Power == false then
+					-- The power cut: the hiss stops dead.
+					tvOn = false
+					Audio.Loop("TVStatic", R.TVScreen, false)
+					Interaction.SetPrompt(R.TVScreen, "Turn on TV")
+				end
 			end)
 		else
 			R.TVLight.Brightness = 0
 		end
+	end
+	Interaction.Register(R.TVScreen, "Turn off TV", function()
+		if S.Flags.Power == false then
+			S:ThinkAsync("No power.")
+			return
+		end
+		setTV(not tvOn)
+		S:ThinkAsync(if tvOn then "Just static. Every channel." else "That's better. ...It's so quiet.")
 	end)
+	setTV(true)
 
 	Interaction.Register(R.GranPhoto, "Look", function()
-		S:ThinkAsync("Gran and Grandpa on their wedding day. 1971. Grandpa had hair, once.")
+		S:ThinkAsync("Walt and June Wren on their wedding day. 1971. They look so happy.")
 	end)
 
 	Interaction.Register(R.Meter, "Look", function()
@@ -53,7 +65,11 @@ function Props.Setup(S: Session)
 
 	local carParts = R.Car.Parts
 	Interaction.Register(carParts.Body, "Look", function()
-		S:ThinkAsync("My car. Two hundred thousand miles and still going.")
+		if S.Flags.SawTruck then
+			S:ThinkAsync("My car. The hazards are still blinking. Somebody out there can see them.")
+		else
+			S:ThinkAsync("My car. Two hundred thousand miles, and it dies here.")
+		end
 	end)
 end
 

@@ -16,9 +16,10 @@ local Endings: { Ending } = {
 		Text = {
 			"I don't know how long I was in that closet. Then the whole house lit up blue.",
 			"The deputy said I did everything right. Calling early. Staying quiet. Staying put.",
-			"They found his things up in the hay loft. He'd been living out there almost a week.",
-			"He was picked up two days later, forty miles south, in a stolen truck.",
-			"Grandpa sold the farm that spring. I never went back.",
+			"They opened the room in the barn that night. Eleven license plates. Fourteen wallets. Walt's cap.",
+			"They caught him two days later, forty miles south, driving Walt's truck.",
+			"His name wasn't Dale. They're still finding out what it was.",
+			"Uncle Ray drove me home that Sunday. I've never taken a shortcut since.",
 		},
 	},
 	{
@@ -27,9 +28,10 @@ local Endings: { Ending } = {
 		Kind = "Neutral",
 		Text = {
 			"I stayed in that closet until the sun came up. I couldn't feel my legs.",
-			"He was gone. So was Grandpa's truck.",
-			"The sheriff found a sleeping bag in the loft and a coffee can full of cigarette butts.",
-			"They never found him. Never even got a name.",
+			"He was gone. So was Walt's truck.",
+			"Uncle Ray found me sitting on the porch steps at seven. Mr. Pruitt called the sheriff.",
+			"When they cut the padlock off the room in the barn, one of the deputies had to go outside.",
+			"They never found Walt and June. They never found him, either.",
 			"Some nights I still hear that knock. Three times. Slow.",
 		},
 	},
@@ -40,7 +42,8 @@ local Endings: { Ending } = {
 		Text = {
 			"That's not how it happened.",
 			"But I've thought about it every day since. What if I'd opened the door?",
-			"He seemed so normal. That's the part that scares me the most.",
+			"He sounded so friendly. Like someone who'd stopped to help.",
+			"That's what all of them must have thought.",
 		},
 	},
 	{

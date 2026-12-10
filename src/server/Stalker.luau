@@ -2,6 +2,7 @@
 -- The man. A plain R15 NPC that walks a waypoint graph, opens doors, looks for the player
 -- and chases them when he sees them.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -38,9 +39,13 @@ export type Stalker = typeof(setmetatable(
 	Stalker
 ))
 
-local function attach(head: BasePart, model: Model, name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?)
+-- Welds a non-colliding detail part onto one of his body parts, placed relative to it.
+local function attach(limb: BasePart, model: Model, name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?, shape: Enum.PartType?): Part
 	local part = Instance.new("Part")
 	part.Name = name
+	if shape then
+		part.Shape = shape
+	end
 	part.Size = size
 	part.Color = color
 	part.Material = material or Enum.Material.Fabric
@@ -48,37 +53,166 @@ local function attach(head: BasePart, model: Model, name: string, size: Vector3,
 	part.CanQuery = false
 	part.CanTouch = false
 	part.Massless = true
-	part.CFrame = head.CFrame * offset
+	part.CastShadow = size.Magnitude > 0.4
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.CFrame = limb.CFrame * offset
 	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = head
+	weld.Part0 = limb
 	weld.Part1 = part
 	weld.Parent = part
 	part.Parent = model
+	return part
 end
 
+-- A flat disc whose round faces point up the limb's Y axis (hat brims and crowns).
+local function disc(limb: BasePart, model: Model, name: string, diameter: number, thickness: number, offset: CFrame, color: Color3, material: Enum.Material?): Part
+	return attach(limb, model, name, Vector3.new(thickness, diameter, diameter), offset * CFrame.Angles(0, 0, math.rad(90)), color, material, Enum.PartType.Cylinder)
+end
+
+local SKIN = Color3.fromRGB(198, 178, 160)
+local FLANNEL = Color3.fromRGB(122, 40, 34)
+local FLANNEL_DARK = Color3.fromRGB(58, 22, 22)
+local DENIM = Color3.fromRGB(56, 66, 88)
+local RUBBER = Color3.fromRGB(42, 48, 36)
+local STRAW = Color3.fromRGB(196, 170, 112)
+local HAIR = Color3.fromRGB(150, 146, 138)
+
+-- Dale. Tall and thin, in a sweat-stained straw hat, flannel and bib overalls, rubber boots,
+-- a lit lantern in one hand and a hay hook in the other.
 local function buildModel(): Model
 	local desc = Instance.new("HumanoidDescription")
-	desc.HeadColor = Color3.fromRGB(190, 164, 144)
-	desc.TorsoColor = Color3.fromRGB(64, 60, 42)
-	desc.LeftArmColor = Color3.fromRGB(64, 60, 42)
-	desc.RightArmColor = Color3.fromRGB(64, 60, 42)
-	desc.LeftLegColor = Color3.fromRGB(40, 46, 60)
-	desc.RightLegColor = Color3.fromRGB(40, 46, 60)
-	desc.HeightScale = 1.05
+	desc.HeadColor = SKIN
+	desc.TorsoColor = FLANNEL
+	desc.LeftArmColor = FLANNEL
+	desc.RightArmColor = FLANNEL
+	desc.LeftLegColor = DENIM
+	desc.RightLegColor = DENIM
+	desc.HeightScale = 1.12
+	desc.WidthScale = 0.86
+	desc.DepthScale = 0.9
+	desc.HeadScale = 0.96
 	local model = Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
-	model.Name = "Stranger"
+	model.Name = "Dale"
 
-	local head = model:WaitForChild("Head") :: BasePart
+	local function limb(name: string): BasePart
+		return model:WaitForChild(name) :: BasePart
+	end
+	local head = limb("Head")
 	local face = head:FindFirstChildOfClass("Decal")
 	if face then
 		face:Destroy()
 	end
-	-- A trucker cap, stubble and two dark eyes, so he reads as a person rather than a doll.
-	attach(head, model, "CapCrown", Vector3.new(1.3, 0.45, 1.3), CFrame.new(0, 0.5, 0.05), Color3.fromRGB(40, 44, 40))
-	attach(head, model, "CapBrim", Vector3.new(1.15, 0.1, 0.7), CFrame.new(0, 0.3, -0.85), Color3.fromRGB(40, 44, 40))
-	attach(head, model, "Stubble", Vector3.new(1.0, 0.45, 0.25), CFrame.new(0, -0.35, -0.52), Color3.fromRGB(70, 60, 52))
-	attach(head, model, "EyeL", Vector3.new(0.16, 0.08, 0.05), CFrame.new(-0.2, 0.08, -0.6), Color3.fromRGB(20, 18, 18), Enum.Material.SmoothPlastic)
-	attach(head, model, "EyeR", Vector3.new(0.16, 0.08, 0.05), CFrame.new(0.2, 0.08, -0.6), Color3.fromRGB(20, 18, 18), Enum.Material.SmoothPlastic)
+	local hs = head.Size
+
+	-- The hat: a wide, frayed brim tipped down over his eyes.
+	local tilt = CFrame.new(0, hs.Y * 0.42, 0.04) * CFrame.Angles(math.rad(-9), 0, math.rad(3))
+	disc(head, model, "HatBrim", hs.X * 2.35, 0.07, tilt, STRAW)
+	disc(head, model, "HatCrown", hs.X * 1.02, hs.Y * 0.5, tilt * CFrame.new(0, hs.Y * 0.26, 0), STRAW)
+	disc(head, model, "HatBand", hs.X * 1.05, 0.12, tilt * CFrame.new(0, 0.09, 0), Color3.fromRGB(72, 40, 30))
+	disc(head, model, "HatStain", hs.X * 1.6, 0.075, tilt * CFrame.new(0.1, 0.005, -0.1), Color3.fromRGB(150, 126, 80))
+	attach(head, model, "HatDent", Vector3.new(hs.X * 0.5, 0.06, 0.25), tilt * CFrame.new(0, hs.Y * 0.52, 0), Color3.fromRGB(170, 146, 96))
+
+	-- Gaunt face: heavy brow, sunken cheeks, small dark eyes and a thin smile.
+	local front = -hs.Z / 2
+	attach(head, model, "Brow", Vector3.new(hs.X * 0.78, 0.12, 0.12), CFrame.new(0, hs.Y * 0.14, front - 0.02), SKIN:Lerp(Color3.new(), 0.1), Enum.Material.SmoothPlastic)
+	for _, side in { -1, 1 } do
+		attach(head, model, "Eye", Vector3.new(0.13, 0.07, 0.04), CFrame.new(side * hs.X * 0.17, hs.Y * 0.04, front - 0.01), Color3.fromRGB(14, 12, 12), Enum.Material.SmoothPlastic)
+		attach(head, model, "EyeShadow", Vector3.new(0.24, 0.12, 0.03), CFrame.new(side * hs.X * 0.17, hs.Y * -0.03, front), SKIN:Lerp(Color3.fromRGB(70, 50, 60), 0.4), Enum.Material.SmoothPlastic)
+		attach(head, model, "Cheek", Vector3.new(0.16, 0.3, 0.04), CFrame.new(side * hs.X * 0.33, hs.Y * -0.2, front + 0.02), SKIN:Lerp(Color3.new(), 0.22), Enum.Material.SmoothPlastic)
+		attach(head, model, "Ear", Vector3.new(0.08, 0.3, 0.2), CFrame.new(side * hs.X * 0.5, 0, 0), SKIN, Enum.Material.SmoothPlastic)
+	end
+	-- The smile, a shallow curve of three pieces.
+	attach(head, model, "Smile", Vector3.new(0.3, 0.04, 0.03), CFrame.new(0, hs.Y * -0.26, front - 0.01), Color3.fromRGB(80, 34, 34), Enum.Material.SmoothPlastic)
+	for _, side in { -1, 1 } do
+		attach(head, model, "SmileEnd", Vector3.new(0.14, 0.04, 0.03), CFrame.new(side * 0.2, hs.Y * -0.23, front - 0.005) * CFrame.Angles(0, 0, math.rad(side * 24)), Color3.fromRGB(80, 34, 34), Enum.Material.SmoothPlastic)
+	end
+	attach(head, model, "Stubble", Vector3.new(hs.X * 0.82, hs.Y * 0.34, 0.08), CFrame.new(0, hs.Y * -0.3, front + 0.05), Color3.fromRGB(128, 120, 112))
+	-- Stringy grey hair hanging out from under the hat.
+	local rng = Random.new(1313)
+	for i = 1, 11 do
+		-- Round the back half of his head, ear to ear (+Z is behind him).
+		local a = math.rad(10 + (i - 1) * 16)
+		local x, z = math.cos(a) * hs.X * 0.5, math.sin(a) * hs.Z * 0.5
+		local len = rng:NextNumber(0.35, 0.75)
+		attach(head, model, "Hair", Vector3.new(0.12, len, 0.1), CFrame.new(x, hs.Y * 0.3 - len / 2, z) * CFrame.Angles(0, -a, 0), HAIR)
+	end
+
+	-- Flannel stripes on the arms.
+	for _, name in { "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm" } do
+		local arm = limb(name)
+		local a = arm.Size
+		for _, y in { 0.22, -0.18 } do
+			attach(arm, model, "Plaid", Vector3.new(a.X + 0.02, 0.07, a.Z + 0.02), CFrame.new(0, a.Y * y, 0), FLANNEL_DARK)
+		end
+	end
+	-- Rolled cuffs.
+	for _, name in { "LeftLowerArm", "RightLowerArm" } do
+		local arm = limb(name)
+		attach(arm, model, "Cuff", Vector3.new(arm.Size.X + 0.06, 0.18, arm.Size.Z + 0.06), CFrame.new(0, arm.Size.Y * 0.38, 0), FLANNEL:Lerp(Color3.new(), 0.2))
+	end
+
+	-- Bib overalls: the bib and straps on the chest, the denim wrapped round his middle.
+	local ut = limb("UpperTorso")
+	local u = ut.Size
+	attach(ut, model, "Bib", Vector3.new(u.X * 0.6, u.Y * 0.62, 0.06), CFrame.new(0, -u.Y * 0.18, -u.Z / 2 - 0.03), DENIM)
+	attach(ut, model, "BibPocket", Vector3.new(u.X * 0.28, u.Y * 0.2, 0.04), CFrame.new(0, -u.Y * 0.08, -u.Z / 2 - 0.07), DENIM:Lerp(Color3.new(), 0.15))
+	attach(ut, model, "BackPanel", Vector3.new(u.X * 0.5, u.Y * 0.4, 0.06), CFrame.new(0, -u.Y * 0.28, u.Z / 2 + 0.03), DENIM)
+	for _, side in { -1, 1 } do
+		local x = side * u.X * 0.22
+		attach(ut, model, "Strap", Vector3.new(0.16, u.Y * 0.36, 0.05), CFrame.new(x, u.Y * 0.3, -u.Z / 2 - 0.03), DENIM)
+		attach(ut, model, "StrapTop", Vector3.new(0.16, 0.05, u.Z + 0.1), CFrame.new(x, u.Y / 2 + 0.02, 0), DENIM)
+		attach(ut, model, "StrapBack", Vector3.new(0.16, u.Y * 0.36, 0.05), CFrame.new(x * 0.7, u.Y * 0.2, u.Z / 2 + 0.03) * CFrame.Angles(0, 0, math.rad(side * -14)), DENIM)
+		attach(ut, model, "Button", Vector3.new(0.12, 0.12, 0.05), CFrame.new(x, u.Y * 0.1, -u.Z / 2 - 0.07), Color3.fromRGB(180, 150, 80), Enum.Material.Metal)
+	end
+	local lt = limb("LowerTorso")
+	attach(lt, model, "OverallsWaist", lt.Size + Vector3.new(0.06, 0, 0.06), CFrame.new(), DENIM)
+	-- Dirt ground into the knees.
+	for _, name in { "LeftUpperLeg", "RightUpperLeg" } do
+		local leg = limb(name)
+		attach(leg, model, "KneeDirt", Vector3.new(leg.Size.X * 0.8, 0.3, 0.04), CFrame.new(0, -leg.Size.Y * 0.4, -leg.Size.Z / 2 - 0.01), Color3.fromRGB(70, 64, 54))
+	end
+
+	-- Rubber boots, nearly to the knee.
+	for _, side in { "Left", "Right" } do
+		local shin = limb(side .. "LowerLeg")
+		local s = shin.Size
+		attach(shin, model, "Boot", Vector3.new(s.X + 0.08, s.Y * 0.78, s.Z + 0.08), CFrame.new(0, -s.Y * 0.11, 0), RUBBER, Enum.Material.Rubber)
+		attach(shin, model, "BootTop", Vector3.new(s.X + 0.14, 0.12, s.Z + 0.14), CFrame.new(0, s.Y * 0.28, 0), RUBBER:Lerp(Color3.new(), 0.2), Enum.Material.Rubber)
+		local foot = limb(side .. "Foot")
+		attach(foot, model, "BootFoot", foot.Size + Vector3.new(0.1, 0.06, 0.16), CFrame.new(0, 0, -0.05), RUBBER, Enum.Material.Rubber)
+	end
+
+	-- The lantern in his left hand, always lit: you see him coming before you hear him.
+	local lh = limb("LeftHand")
+	local hang = CFrame.new(0, -lh.Size.Y / 2 - 0.55, 0)
+	attach(lh, model, "LanternBail", Vector3.new(0.05, 0.6, 0.05), CFrame.new(0, -lh.Size.Y / 2 - 0.2, 0), Color3.fromRGB(60, 58, 54), Enum.Material.Metal)
+	disc(lh, model, "LanternTop", 0.5, 0.12, hang * CFrame.new(0, 0.3, 0), Color3.fromRGB(70, 62, 52), Enum.Material.Metal)
+	disc(lh, model, "LanternBase", 0.55, 0.14, hang * CFrame.new(0, -0.32, 0), Color3.fromRGB(70, 62, 52), Enum.Material.Metal)
+	local flame = attach(lh, model, "LanternGlass", Vector3.new(0.38, 0.5, 0.38), hang, Color3.fromRGB(255, 186, 96), Enum.Material.Neon, Enum.PartType.Ball)
+	flame.CastShadow = false
+	local glow = Instance.new("PointLight")
+	glow.Name = "LanternLight"
+	glow.Range = 16
+	glow.Brightness = 1.4
+	glow.Color = Color3.fromRGB(255, 170, 90)
+	glow.Shadows = true
+	glow.Parent = flame
+
+	-- A rusty hay hook in his right hand.
+	local rh = limb("RightHand")
+	local grip = CFrame.new(0, -rh.Size.Y * 0.3, 0)
+	attach(rh, model, "HookHandle", Vector3.new(0.6, 0.16, 0.16), grip, Color3.fromRGB(110, 84, 58), Enum.Material.Wood, Enum.PartType.Cylinder)
+	local steel = Color3.fromRGB(96, 70, 56)
+	local prev = Vector3.new(0, -0.1, 0)
+	for i = 1, 6 do
+		local a = math.rad(i * 30)
+		local p = Vector3.new(0, -0.1 - math.sin(a) * 0.55, -(1 - math.cos(a)) * 0.55 - 0.05 * i)
+		local mid = (prev + p) / 2
+		local len = (p - prev).Magnitude
+		attach(rh, model, "Hook", Vector3.new(0.07, 0.07, len + 0.03), grip * CFrame.lookAt(mid, p), steel, Enum.Material.CorrodedMetal)
+		prev = p
+	end
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
@@ -94,11 +228,13 @@ local function buildModel(): Model
 	humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
 
 	for _, d in model:GetDescendants() do
-		if d:IsA("BasePart") then
+		if d:IsA("BasePart") and d.Parent == model and not d:FindFirstChildOfClass("WeldConstraint") then
 			d.CanQuery = d.Name == "HumanoidRootPart" or d.Name == "Head" or d.Name == "UpperTorso"
 			d.CastShadow = true
 		end
 	end
+	-- Lets each client's animals (client/Livestock) know where he is.
+	CollectionService:AddTag(model, "Stalker")
 	return model
 end
 

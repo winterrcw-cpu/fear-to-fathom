@@ -80,9 +80,10 @@ local Endings: { Ending } = {
 		Text = {
 			"I don't know how long I was in that closet. Then the whole house lit up blue.",
 			"The deputy said I did everything right. Calling early. Staying quiet. Staying put.",
-			"They found his things up in the hay loft. He'd been living out there almost a week.",
-			"He was picked up two days later, forty miles south, in a stolen truck.",
-			"Grandpa sold the farm that spring. I never went back.",
+			"They opened the room in the barn that night. Eleven license plates. Fourteen wallets. Walt's cap.",
+			"They caught him two days later, forty miles south, driving Walt's truck.",
+			"His name wasn't Dale. They're still finding out what it was.",
+			"Uncle Ray drove me home that Sunday. I've never taken a shortcut since.",
 		},
 	},
 	{
@@ -91,9 +92,10 @@ local Endings: { Ending } = {
 		Kind = "Neutral",
 		Text = {
 			"I stayed in that closet until the sun came up. I couldn't feel my legs.",
-			"He was gone. So was Grandpa's truck.",
-			"The sheriff found a sleeping bag in the loft and a coffee can full of cigarette butts.",
-			"They never found him. Never even got a name.",
+			"He was gone. So was Walt's truck.",
+			"Uncle Ray found me sitting on the porch steps at seven. Mr. Pruitt called the sheriff.",
+			"When they cut the padlock off the room in the barn, one of the deputies had to go outside.",
+			"They never found Walt and June. They never found him, either.",
 			"Some nights I still hear that knock. Three times. Slow.",
 		},
 	},
@@ -104,7 +106,8 @@ local Endings: { Ending } = {
 		Text = {
 			"That's not how it happened.",
 			"But I've thought about it every day since. What if I'd opened the door?",
-			"He seemed so normal. That's the part that scares me the most.",
+			"He sounded so friendly. Like someone who'd stopped to help.",
+			"That's what all of them must have thought.",
 		},
 	},
 	{
@@ -389,6 +392,14 @@ local Sounds: { [string]: SoundDef } = {
 	TruckIdle = { Id = "", Volume = 0.4, Looped = true, Hint = "old truck idling" },
 	Owl = { Id = "", Volume = 0.4, Hint = "owl hoot" },
 	Hens = { Id = "", Volume = 0.4, Hint = "chickens clucking" },
+	-- The drive in.
+	CarEngine = { Id = "", Volume = 0.45, Looped = true, Hint = "car interior engine hum / road noise" },
+	CarRadio = { Id = "", Volume = 0.25, Looped = true, Hint = "quiet country song on an old car radio" },
+	TireBlowout = { Id = "", Volume = 1, Hint = "tire blowout bang" },
+	EngineCrank = { Id = "", Volume = 0.6, Hint = "car engine cranking but not starting" },
+	Hazards = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.15, Hint = "car hazard light ticking" },
+	Doorbell = { Id = "", Volume = 0.7, Hint = "old two-tone doorbell" },
+	MachineBeep = { Id = "", Volume = 0.6, Hint = "answering machine beep" },
 	-- Farm animals, played out in the world by client/Livestock.
 	Moo = { Id = "", Volume = 0.7, Hint = "cow moo" },
 	Whinny = { Id = "", Volume = 0.6, Hint = "horse whinny / nicker" },
@@ -3212,7 +3223,7 @@ local function livingRoom(f: Instance)
 	clutter(f, "InnerSill", Vector3.new(6.2, 0.18, 0.5), CFrame.new(-24, FLOOR + 2.91, -19.3), Color3.fromRGB(226, 222, 210), M.Wood)
 end
 
-local function kitchen(f: Instance)
+local function kitchen(f: Instance, refs: { [string]: any })
 	local cab = Color3.fromRGB(150, 118, 84)
 	local door = Color3.fromRGB(164, 130, 94)
 	-- Upper cabinets either side of the window (the window is x 13.5..18.5, the fridge from 26.7).
@@ -3260,8 +3271,10 @@ local function kitchen(f: Instance)
 		Build.Ball(Vector3.new(17.4 + (i - 2) * 0.35, FLOOR + 3.45, -8.9 + (i % 2) * 0.2), 0.42, props(f, "Apple", c, M.SmoothPlastic, SOFT))
 	end
 
-	-- October 2006 on the wall by the pantry.
-	local cal = clutter(f, "Calendar", Vector3.new(1.6, 2.3, 0.04), CFrame.new(17.6, FLOOR + 6.0, -0.27), Color3.fromRGB(236, 232, 222), M.SmoothPlastic)
+	-- October 2006 on the wall by the pantry. Someone crossed off every day up to the 8th, then
+	-- stopped. Today is Friday the 13th.
+	local cal = box(f, "Calendar", Vector3.new(1.6, 2.3, 0.04), CFrame.new(17.6, FLOOR + 6.0, -0.27), Color3.fromRGB(236, 232, 222), M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	refs.Calendar = cal
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = Enum.NormalId.Front
 	gui.CanvasSize = Vector2.new(160, 230)
@@ -3300,6 +3313,17 @@ local function kitchen(f: Instance)
 		cell.Text = tostring(day)
 		cell.LayoutOrder = day
 		cell.Parent = grid
+		if day <= 8 then
+			local cross = Instance.new("TextLabel")
+			cross.Size = UDim2.fromScale(1.1, 1.1)
+			cross.Position = UDim2.fromScale(-0.05, -0.05)
+			cross.BackgroundTransparency = 1
+			cross.Font = Enum.Font.PermanentMarker
+			cross.TextScaled = true
+			cross.TextColor3 = Color3.fromRGB(150, 30, 30)
+			cross.Text = "X"
+			cross.Parent = cell
+		end
 	end
 end
 
@@ -3431,6 +3455,77 @@ local function bedrooms(f: Instance)
 	Build.Rod(Vector3.new(28.3, FLOOR + 0.9, 11.7), Vector3.new(28.9, FLOOR + 1.6, 11.5), 0.05, props(f, "KnittingNeedle", Color3.fromRGB(200, 200, 200), M.Metal, SOFT))
 end
 
+-- What the Wrens left behind ---------------------------------------------------------------
+
+local PAPER = Color3.fromRGB(226, 220, 204)
+local INK = Color3.fromRGB(34, 30, 28)
+
+-- A SurfaceGui with a few lines of text, top to bottom, on one face of a part.
+local function page(part: BasePart, face: Enum.NormalId, canvas: Vector2, lines: { { Text: string, Size: number, Font: Enum.Font?, Colour: Color3? } })
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.CanvasSize = canvas
+	gui.LightInfluence = 1
+	gui.Parent = part
+	local list = Instance.new("UIListLayout")
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list.Padding = UDim.new(0.01, 0)
+	list.Parent = gui
+	for i, line in lines do
+		local label = Instance.new("TextLabel")
+		label.LayoutOrder = i
+		label.Size = UDim2.fromScale(0.92, line.Size)
+		label.BackgroundTransparency = 1
+		label.Font = line.Font or Enum.Font.Garamond
+		label.TextScaled = true
+		label.TextWrapped = true
+		label.TextColor3 = line.Colour or INK
+		label.Text = line.Text
+		label.Parent = gui
+	end
+end
+
+local function clues(f: Instance, refs: { [string]: any })
+	-- Last week's paper, left open on the kitchen table.
+	local paper = box(f, "Newspaper", Vector3.new(1.7, 0.04, 1.2), CFrame.new(14.4, FLOOR + 3.03, -8.9) * CFrame.Angles(0, math.rad(-14), 0), PAPER, M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	page(paper, Enum.NormalId.Top, Vector2.new(170, 120), {
+		{ Text = "HOLLIS COUNTY HERALD", Size = 0.13, Font = Enum.Font.Antique },
+		{ Text = "THIRD DRIVER MISSING ON COUNTY ROAD 9", Size = 0.28, Font = Enum.Font.SourceSansBold },
+		{ Text = "Car found abandoned, tire flat. Sheriff: \"If you break down, stay in your vehicle.\"", Size = 0.3 },
+	})
+	refs.Newspaper = paper
+
+	-- June's note on the fridge door.
+	local note = box(f, "FridgeNote", Vector3.new(0.95, 1.15, 0.03), CFrame.new(28.7, FLOOR + 5.5, -16.47) * CFrame.Angles(0, 0, math.rad(4)), Color3.fromRGB(240, 226, 150), M.SmoothPlastic, { CanCollide = false, CastShadow = false })
+	box(f, "Magnet", Vector3.new(0.22, 0.22, 0.08), CFrame.new(28.7, FLOOR + 6.02, -16.43), Color3.fromRGB(170, 40, 36), M.SmoothPlastic, NOHIT)
+	page(note, Enum.NormalId.Back, Vector2.new(95, 115), {
+		{ Text = "Walt -", Size = 0.16, Font = Enum.Font.IndieFlower },
+		{ Text = "I want that man GONE. He was in the yard again last night watching the house.", Size = 0.66, Font = Enum.Font.IndieFlower },
+		{ Text = "- J", Size = 0.12, Font = Enum.Font.IndieFlower },
+	})
+	refs.FridgeNote = note
+
+	-- Supper plates nobody cleared, days old.
+	local plates = Build.Model("OldPlates", f)
+	for i, x in { 21.2, 22.0 } do
+		local plate = upright(plates, "Plate", 1.15, 0.06, Vector3.new(x, FLOOR + 3.645 + (i - 1) * 0.07, -18.9 + (i - 1) * 0.15), Color3.fromRGB(226, 224, 216), M.SmoothPlastic, { CanCollide = false })
+		if i == 1 then
+			plates.PrimaryPart = plate
+		end
+	end
+	for _, food in { { 21.0, -18.8, Color3.fromRGB(86, 96, 58) }, { 21.5, -19.1, Color3.fromRGB(110, 92, 60) }, { 22.1, -18.7, Color3.fromRGB(70, 84, 62) } } do
+		box(plates, "Mold", Vector3.new(0.4, 0.06, 0.35), CFrame.new(food[1] :: number, FLOOR + 3.76, food[2] :: number), food[3] :: Color3, M.Sand, NOHIT)
+	end
+	upright(plates, "Coffee", 0.45, 0.5, Vector3.new(20.4, FLOOR + 3.645, -19.3), Color3.fromRGB(230, 226, 214), M.SmoothPlastic, NOHIT)
+	refs.OldPlates = plates.PrimaryPart
+
+	-- Walt's farm diary on the nightstand. The last entry is the 8th.
+	local diary = box(f, "Journal", Vector3.new(0.8, 0.14, 1.05), CFrame.new(17.05, FLOOR + 2.27, 18.05) * CFrame.Angles(0, math.rad(-8), 0), Color3.fromRGB(70, 60, 46), M.Fabric, { CanCollide = false })
+	box(f, "JournalPages", Vector3.new(0.74, 0.1, 1.0), diary.CFrame * CFrame.new(0.03, 0, 0), Color3.fromRGB(222, 214, 192), M.SmoothPlastic, NOHIT)
+	refs.Journal = diary
+end
+
 function HouseDetail.Build(map: Instance, refs: { [string]: any })
 	local house = map:FindFirstChild("House")
 	assert(house, "HouseDetail.Build needs House.Build to run first")
@@ -3439,10 +3534,11 @@ function HouseDetail.Build(map: Instance, refs: { [string]: any })
 
 	refs.ChimneySmoke = exterior(house)
 	livingRoom(detail)
-	kitchen(detail)
+	kitchen(detail, refs)
 	hallway(detail)
 	bathroom(detail)
 	bedrooms(detail)
+	clues(detail, refs)
 end
 
 return HouseDetail
@@ -3617,6 +3713,12 @@ local function at(x: number, y: number, z: number, pitch: number?, roll: number?
 end
 
 local function finish(rig: Rig): Model
+	-- So a client can tell when the whole rig has arrived.
+	local count = 0
+	for _ in rig.Joints do
+		count += 1
+	end
+	rig.Model:SetAttribute("JointCount", count)
 	CollectionService:AddTag(rig.Model, "Livestock")
 	return rig.Model
 end
@@ -4906,11 +5008,43 @@ end
 
 local function buildVehicles(outside: Instance, staging: Instance, refs: { [string]: any })
 	-- Casey's car, where it limped onto the shoulder of County Road 9 with a shredded front
-	-- tyre, sitting a little low on that corner. The opening cutscene drives it here.
-	local carCF = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0)) * CFrame.Angles(math.rad(0.8), 0, math.rad(-1.6))
+	-- tyre, sitting low on that corner (front left, the driver's side, facing the road).
+	-- The opening cutscene drives it here.
+	local flat = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0))
+	local carCF = flat * CFrame.Angles(math.rad(-0.8), 0, math.rad(1.6))
 	local car = Vehicles.Car("CaseyCar", outside, carCF, Color3.fromRGB(122, 44, 40))
+	-- The drive-in moves the car by its pivot, with the driver's eye relative to it.
+	car.Model.WorldPivot = carCF
 	refs.CarTrunk = car.Parts.Trunk
 	refs.Car = car
+	local hub = carCF * Vector3.new(-2.75, 1.2, -4)
+	for _, p in car.Model:GetChildren() do
+		if p:IsA("BasePart") and (p.Name == "Wheel" or p.Name == "Hubcap") and (p.Position - hub).Magnitude < 0.2 then
+			p.Size = Vector3.new(p.Size.X, p.Size.Y * 0.9, p.Size.Z * 0.9)
+			if p.Name == "Wheel" then
+				refs.FlatTire = p
+			end
+		end
+	end
+	-- Strips of torn tread, and the nails that did it.
+	local rubber = look(car.Model, "Tread", Color3.fromRGB(26, 26, 26), M.Rubber, { CanQuery = false, CanCollide = false })
+	local nail = look(car.Model, "Nail", Color3.fromRGB(150, 150, 146), M.Metal, { CanQuery = false, CanCollide = false, CastShadow = false })
+	local r = 1.08
+	for i, a in { 0.5, 1.2, 1.9, 2.6, 3.4 } do
+		local rim = carCF * Vector3.new(-2.75 - 0.3 + (i % 3) * 0.3, 1.2 + math.sin(a) * r, -4 + math.cos(a) * r)
+		local centre = carCF * Vector3.new(-2.75 - 0.3 + (i % 3) * 0.3, 1.2, -4)
+		local t = table.clone(nail) :: any
+		t.Size = Vector3.new(0.14, 0.14, 0.06)
+		t.CFrame = CFrame.lookAt(rim, centre)
+		Build.Part(t)
+	end
+	for i, a in { 4.0, 4.5, 5.1 } do
+		local at = carCF * Vector3.new(-2.75 - 0.25 + i * 0.12, 1.2 + math.sin(a) * (r + 0.1), -4 + math.cos(a) * (r + 0.1))
+		local t = table.clone(rubber) :: any
+		t.Size = Vector3.new(0.5, 0.06, 0.9)
+		t.CFrame = CFrame.new(at) * carCF.Rotation * CFrame.Angles(a + 0.4 * i, 0, 0.3)
+		Build.Part(t)
+	end
 	-- The driver's eye, in the car's own space (front is -Z, the driver sits on the left).
 	refs.DriverSeat = CFrame.new(-1.3, 3.75, -0.3)
 
@@ -7039,6 +7173,7 @@ return Session
 -- The man. A plain R15 NPC that walks a waypoint graph, opens doors, looks for the player
 -- and chases them when he sees them.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -7075,9 +7210,13 @@ export type Stalker = typeof(setmetatable(
 	Stalker
 ))
 
-local function attach(head: BasePart, model: Model, name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?)
+-- Welds a non-colliding detail part onto one of his body parts, placed relative to it.
+local function attach(limb: BasePart, model: Model, name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?, shape: Enum.PartType?): Part
 	local part = Instance.new("Part")
 	part.Name = name
+	if shape then
+		part.Shape = shape
+	end
 	part.Size = size
 	part.Color = color
 	part.Material = material or Enum.Material.Fabric
@@ -7085,37 +7224,166 @@ local function attach(head: BasePart, model: Model, name: string, size: Vector3,
 	part.CanQuery = false
 	part.CanTouch = false
 	part.Massless = true
-	part.CFrame = head.CFrame * offset
+	part.CastShadow = size.Magnitude > 0.4
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.CFrame = limb.CFrame * offset
 	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = head
+	weld.Part0 = limb
 	weld.Part1 = part
 	weld.Parent = part
 	part.Parent = model
+	return part
 end
 
+-- A flat disc whose round faces point up the limb's Y axis (hat brims and crowns).
+local function disc(limb: BasePart, model: Model, name: string, diameter: number, thickness: number, offset: CFrame, color: Color3, material: Enum.Material?): Part
+	return attach(limb, model, name, Vector3.new(thickness, diameter, diameter), offset * CFrame.Angles(0, 0, math.rad(90)), color, material, Enum.PartType.Cylinder)
+end
+
+local SKIN = Color3.fromRGB(198, 178, 160)
+local FLANNEL = Color3.fromRGB(122, 40, 34)
+local FLANNEL_DARK = Color3.fromRGB(58, 22, 22)
+local DENIM = Color3.fromRGB(56, 66, 88)
+local RUBBER = Color3.fromRGB(42, 48, 36)
+local STRAW = Color3.fromRGB(196, 170, 112)
+local HAIR = Color3.fromRGB(150, 146, 138)
+
+-- Dale. Tall and thin, in a sweat-stained straw hat, flannel and bib overalls, rubber boots,
+-- a lit lantern in one hand and a hay hook in the other.
 local function buildModel(): Model
 	local desc = Instance.new("HumanoidDescription")
-	desc.HeadColor = Color3.fromRGB(190, 164, 144)
-	desc.TorsoColor = Color3.fromRGB(64, 60, 42)
-	desc.LeftArmColor = Color3.fromRGB(64, 60, 42)
-	desc.RightArmColor = Color3.fromRGB(64, 60, 42)
-	desc.LeftLegColor = Color3.fromRGB(40, 46, 60)
-	desc.RightLegColor = Color3.fromRGB(40, 46, 60)
-	desc.HeightScale = 1.05
+	desc.HeadColor = SKIN
+	desc.TorsoColor = FLANNEL
+	desc.LeftArmColor = FLANNEL
+	desc.RightArmColor = FLANNEL
+	desc.LeftLegColor = DENIM
+	desc.RightLegColor = DENIM
+	desc.HeightScale = 1.12
+	desc.WidthScale = 0.86
+	desc.DepthScale = 0.9
+	desc.HeadScale = 0.96
 	local model = Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
-	model.Name = "Stranger"
+	model.Name = "Dale"
 
-	local head = model:WaitForChild("Head") :: BasePart
+	local function limb(name: string): BasePart
+		return model:WaitForChild(name) :: BasePart
+	end
+	local head = limb("Head")
 	local face = head:FindFirstChildOfClass("Decal")
 	if face then
 		face:Destroy()
 	end
-	-- A trucker cap, stubble and two dark eyes, so he reads as a person rather than a doll.
-	attach(head, model, "CapCrown", Vector3.new(1.3, 0.45, 1.3), CFrame.new(0, 0.5, 0.05), Color3.fromRGB(40, 44, 40))
-	attach(head, model, "CapBrim", Vector3.new(1.15, 0.1, 0.7), CFrame.new(0, 0.3, -0.85), Color3.fromRGB(40, 44, 40))
-	attach(head, model, "Stubble", Vector3.new(1.0, 0.45, 0.25), CFrame.new(0, -0.35, -0.52), Color3.fromRGB(70, 60, 52))
-	attach(head, model, "EyeL", Vector3.new(0.16, 0.08, 0.05), CFrame.new(-0.2, 0.08, -0.6), Color3.fromRGB(20, 18, 18), Enum.Material.SmoothPlastic)
-	attach(head, model, "EyeR", Vector3.new(0.16, 0.08, 0.05), CFrame.new(0.2, 0.08, -0.6), Color3.fromRGB(20, 18, 18), Enum.Material.SmoothPlastic)
+	local hs = head.Size
+
+	-- The hat: a wide, frayed brim tipped down over his eyes.
+	local tilt = CFrame.new(0, hs.Y * 0.42, 0.04) * CFrame.Angles(math.rad(-9), 0, math.rad(3))
+	disc(head, model, "HatBrim", hs.X * 2.35, 0.07, tilt, STRAW)
+	disc(head, model, "HatCrown", hs.X * 1.02, hs.Y * 0.5, tilt * CFrame.new(0, hs.Y * 0.26, 0), STRAW)
+	disc(head, model, "HatBand", hs.X * 1.05, 0.12, tilt * CFrame.new(0, 0.09, 0), Color3.fromRGB(72, 40, 30))
+	disc(head, model, "HatStain", hs.X * 1.6, 0.075, tilt * CFrame.new(0.1, 0.005, -0.1), Color3.fromRGB(150, 126, 80))
+	attach(head, model, "HatDent", Vector3.new(hs.X * 0.5, 0.06, 0.25), tilt * CFrame.new(0, hs.Y * 0.52, 0), Color3.fromRGB(170, 146, 96))
+
+	-- Gaunt face: heavy brow, sunken cheeks, small dark eyes and a thin smile.
+	local front = -hs.Z / 2
+	attach(head, model, "Brow", Vector3.new(hs.X * 0.78, 0.12, 0.12), CFrame.new(0, hs.Y * 0.14, front - 0.02), SKIN:Lerp(Color3.new(), 0.1), Enum.Material.SmoothPlastic)
+	for _, side in { -1, 1 } do
+		attach(head, model, "Eye", Vector3.new(0.13, 0.07, 0.04), CFrame.new(side * hs.X * 0.17, hs.Y * 0.04, front - 0.01), Color3.fromRGB(14, 12, 12), Enum.Material.SmoothPlastic)
+		attach(head, model, "EyeShadow", Vector3.new(0.24, 0.12, 0.03), CFrame.new(side * hs.X * 0.17, hs.Y * -0.03, front), SKIN:Lerp(Color3.fromRGB(70, 50, 60), 0.4), Enum.Material.SmoothPlastic)
+		attach(head, model, "Cheek", Vector3.new(0.16, 0.3, 0.04), CFrame.new(side * hs.X * 0.33, hs.Y * -0.2, front + 0.02), SKIN:Lerp(Color3.new(), 0.22), Enum.Material.SmoothPlastic)
+		attach(head, model, "Ear", Vector3.new(0.08, 0.3, 0.2), CFrame.new(side * hs.X * 0.5, 0, 0), SKIN, Enum.Material.SmoothPlastic)
+	end
+	-- The smile, a shallow curve of three pieces.
+	attach(head, model, "Smile", Vector3.new(0.3, 0.04, 0.03), CFrame.new(0, hs.Y * -0.26, front - 0.01), Color3.fromRGB(80, 34, 34), Enum.Material.SmoothPlastic)
+	for _, side in { -1, 1 } do
+		attach(head, model, "SmileEnd", Vector3.new(0.14, 0.04, 0.03), CFrame.new(side * 0.2, hs.Y * -0.23, front - 0.005) * CFrame.Angles(0, 0, math.rad(side * 24)), Color3.fromRGB(80, 34, 34), Enum.Material.SmoothPlastic)
+	end
+	attach(head, model, "Stubble", Vector3.new(hs.X * 0.82, hs.Y * 0.34, 0.08), CFrame.new(0, hs.Y * -0.3, front + 0.05), Color3.fromRGB(128, 120, 112))
+	-- Stringy grey hair hanging out from under the hat.
+	local rng = Random.new(1313)
+	for i = 1, 11 do
+		-- Round the back half of his head, ear to ear (+Z is behind him).
+		local a = math.rad(10 + (i - 1) * 16)
+		local x, z = math.cos(a) * hs.X * 0.5, math.sin(a) * hs.Z * 0.5
+		local len = rng:NextNumber(0.35, 0.75)
+		attach(head, model, "Hair", Vector3.new(0.12, len, 0.1), CFrame.new(x, hs.Y * 0.3 - len / 2, z) * CFrame.Angles(0, -a, 0), HAIR)
+	end
+
+	-- Flannel stripes on the arms.
+	for _, name in { "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm" } do
+		local arm = limb(name)
+		local a = arm.Size
+		for _, y in { 0.22, -0.18 } do
+			attach(arm, model, "Plaid", Vector3.new(a.X + 0.02, 0.07, a.Z + 0.02), CFrame.new(0, a.Y * y, 0), FLANNEL_DARK)
+		end
+	end
+	-- Rolled cuffs.
+	for _, name in { "LeftLowerArm", "RightLowerArm" } do
+		local arm = limb(name)
+		attach(arm, model, "Cuff", Vector3.new(arm.Size.X + 0.06, 0.18, arm.Size.Z + 0.06), CFrame.new(0, arm.Size.Y * 0.38, 0), FLANNEL:Lerp(Color3.new(), 0.2))
+	end
+
+	-- Bib overalls: the bib and straps on the chest, the denim wrapped round his middle.
+	local ut = limb("UpperTorso")
+	local u = ut.Size
+	attach(ut, model, "Bib", Vector3.new(u.X * 0.6, u.Y * 0.62, 0.06), CFrame.new(0, -u.Y * 0.18, -u.Z / 2 - 0.03), DENIM)
+	attach(ut, model, "BibPocket", Vector3.new(u.X * 0.28, u.Y * 0.2, 0.04), CFrame.new(0, -u.Y * 0.08, -u.Z / 2 - 0.07), DENIM:Lerp(Color3.new(), 0.15))
+	attach(ut, model, "BackPanel", Vector3.new(u.X * 0.5, u.Y * 0.4, 0.06), CFrame.new(0, -u.Y * 0.28, u.Z / 2 + 0.03), DENIM)
+	for _, side in { -1, 1 } do
+		local x = side * u.X * 0.22
+		attach(ut, model, "Strap", Vector3.new(0.16, u.Y * 0.36, 0.05), CFrame.new(x, u.Y * 0.3, -u.Z / 2 - 0.03), DENIM)
+		attach(ut, model, "StrapTop", Vector3.new(0.16, 0.05, u.Z + 0.1), CFrame.new(x, u.Y / 2 + 0.02, 0), DENIM)
+		attach(ut, model, "StrapBack", Vector3.new(0.16, u.Y * 0.36, 0.05), CFrame.new(x * 0.7, u.Y * 0.2, u.Z / 2 + 0.03) * CFrame.Angles(0, 0, math.rad(side * -14)), DENIM)
+		attach(ut, model, "Button", Vector3.new(0.12, 0.12, 0.05), CFrame.new(x, u.Y * 0.1, -u.Z / 2 - 0.07), Color3.fromRGB(180, 150, 80), Enum.Material.Metal)
+	end
+	local lt = limb("LowerTorso")
+	attach(lt, model, "OverallsWaist", lt.Size + Vector3.new(0.06, 0, 0.06), CFrame.new(), DENIM)
+	-- Dirt ground into the knees.
+	for _, name in { "LeftUpperLeg", "RightUpperLeg" } do
+		local leg = limb(name)
+		attach(leg, model, "KneeDirt", Vector3.new(leg.Size.X * 0.8, 0.3, 0.04), CFrame.new(0, -leg.Size.Y * 0.4, -leg.Size.Z / 2 - 0.01), Color3.fromRGB(70, 64, 54))
+	end
+
+	-- Rubber boots, nearly to the knee.
+	for _, side in { "Left", "Right" } do
+		local shin = limb(side .. "LowerLeg")
+		local s = shin.Size
+		attach(shin, model, "Boot", Vector3.new(s.X + 0.08, s.Y * 0.78, s.Z + 0.08), CFrame.new(0, -s.Y * 0.11, 0), RUBBER, Enum.Material.Rubber)
+		attach(shin, model, "BootTop", Vector3.new(s.X + 0.14, 0.12, s.Z + 0.14), CFrame.new(0, s.Y * 0.28, 0), RUBBER:Lerp(Color3.new(), 0.2), Enum.Material.Rubber)
+		local foot = limb(side .. "Foot")
+		attach(foot, model, "BootFoot", foot.Size + Vector3.new(0.1, 0.06, 0.16), CFrame.new(0, 0, -0.05), RUBBER, Enum.Material.Rubber)
+	end
+
+	-- The lantern in his left hand, always lit: you see him coming before you hear him.
+	local lh = limb("LeftHand")
+	local hang = CFrame.new(0, -lh.Size.Y / 2 - 0.55, 0)
+	attach(lh, model, "LanternBail", Vector3.new(0.05, 0.6, 0.05), CFrame.new(0, -lh.Size.Y / 2 - 0.2, 0), Color3.fromRGB(60, 58, 54), Enum.Material.Metal)
+	disc(lh, model, "LanternTop", 0.5, 0.12, hang * CFrame.new(0, 0.3, 0), Color3.fromRGB(70, 62, 52), Enum.Material.Metal)
+	disc(lh, model, "LanternBase", 0.55, 0.14, hang * CFrame.new(0, -0.32, 0), Color3.fromRGB(70, 62, 52), Enum.Material.Metal)
+	local flame = attach(lh, model, "LanternGlass", Vector3.new(0.38, 0.5, 0.38), hang, Color3.fromRGB(255, 186, 96), Enum.Material.Neon, Enum.PartType.Ball)
+	flame.CastShadow = false
+	local glow = Instance.new("PointLight")
+	glow.Name = "LanternLight"
+	glow.Range = 16
+	glow.Brightness = 1.4
+	glow.Color = Color3.fromRGB(255, 170, 90)
+	glow.Shadows = true
+	glow.Parent = flame
+
+	-- A rusty hay hook in his right hand.
+	local rh = limb("RightHand")
+	local grip = CFrame.new(0, -rh.Size.Y * 0.3, 0)
+	attach(rh, model, "HookHandle", Vector3.new(0.6, 0.16, 0.16), grip, Color3.fromRGB(110, 84, 58), Enum.Material.Wood, Enum.PartType.Cylinder)
+	local steel = Color3.fromRGB(96, 70, 56)
+	local prev = Vector3.new(0, -0.1, 0)
+	for i = 1, 6 do
+		local a = math.rad(i * 30)
+		local p = Vector3.new(0, -0.1 - math.sin(a) * 0.55, -(1 - math.cos(a)) * 0.55 - 0.05 * i)
+		local mid = (prev + p) / 2
+		local len = (p - prev).Magnitude
+		attach(rh, model, "Hook", Vector3.new(0.07, 0.07, len + 0.03), grip * CFrame.lookAt(mid, p), steel, Enum.Material.CorrodedMetal)
+		prev = p
+	end
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
@@ -7131,11 +7399,13 @@ local function buildModel(): Model
 	humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
 
 	for _, d in model:GetDescendants() do
-		if d:IsA("BasePart") then
+		if d:IsA("BasePart") and d.Parent == model and not d:FindFirstChildOfClass("WeldConstraint") then
 			d.CanQuery = d.Name == "HumanoidRootPart" or d.Name == "Head" or d.Name == "UpperTorso"
 			d.CastShadow = true
 		end
 	end
+	-- Lets each client's animals (client/Livestock) know where he is.
+	CollectionService:AddTag(model, "Stalker")
 	return model
 end
 
@@ -7578,9 +7848,9 @@ local Story = {}
 
 local INTRO = {
 	"Everything you're about to see happened to me in October of 2006.",
-	"My grandpa was having heart surgery at the hospital in the city, three hours away. Gran went with him.",
-	"Somebody had to watch the farm for the weekend. Feed the cat. Shut in the hens.",
-	"I was seventeen. I'd stayed out there a hundred times. I said yes without even thinking about it.",
+	"I was driving out to my gran's for the weekend. Three hours, mostly back roads.",
+	"She told me to take a shortcut. County Road 9, past the old farms. It'd save me an hour.",
+	"My car died on that road just after sunset. There was one light on, up a long gravel driveway.",
 	"My name is Casey. This is what happened at Wrenfield Farm.",
 }
 
@@ -7727,108 +7997,264 @@ return Caught
           <Properties>
             <string name="Name">Chapter1</string>
             <string name="Source"><![CDATA[--!strict
--- Chapter 1: Arrival. Dusk. Get inside, settle in, do Gran's chores.
--- Somewhere in here, someone watches from the treeline.
+-- Chapter 1: Breakdown. Sunset on County Road 9. A tire blows out by an old farm and the car
+-- dies on the shoulder. No signal. Walk up to the house for help: nobody answers, but the
+-- side door's open. Call Gran from their phone and settle in for the night.
+--
+-- Someone watches from the trees. And the Wrens left a lot behind for someone who's only
+-- "gone into town".
 
 local Server = script.Parent.Parent
 local Session = require(Server.Session)
+local Director = require(Server.Director)
 local Audio = require(Server.Audio)
 local Atmosphere = require(Server.Atmosphere)
 local Doors = require(Server.Doors)
+local Interaction = require(Server.Interaction)
+local Vehicles = require(Server.Map.Vehicles)
+local Telephone = require(script.Parent.Telephone)
 
 type Session = Session.Session
+
+-- The drive in (client/DriveIn plays the car and camera on the same clock).
+local CRUISE_SPEED = 30
+local CRUISE_TIME = 11
+local STOP_TIME = 5
+
+-- Optional things to look at in the house. Each says what it tells you once; the papers open
+-- full screen so they can be read.
+local function clues(S: Session)
+	local R = S.Refs
+	S.Flags.Clues = 0
+	local function found(name: string)
+		if not S.Flags["Clue" .. name] then
+			S.Flags["Clue" .. name] = true
+			S.Flags.Clues += 1
+		end
+	end
+	local function read(part: Instance?, prompt: string, name: string, title: string, lines: { string }, after: string?)
+		if not part then
+			return
+		end
+		Interaction.Register(part, prompt, function()
+			if S.Flags.Reading or S.Flags.OnCall then
+				return
+			end
+			S.Flags.Reading = true
+			S:Spawn(function()
+				S:Freeze(true)
+				S:Narration(lines, title)
+				S:Freeze(false)
+				S.Flags.Reading = false
+				found(name)
+				if after then
+					S:ThinkAsync(after)
+				end
+			end)
+		end)
+	end
+	local function look(part: Instance?, name: string, thought: string)
+		if not part then
+			return
+		end
+		Interaction.Register(part, "Look", function()
+			found(name)
+			S:ThinkAsync(thought)
+		end)
+	end
+
+	read(R.Newspaper, "Read the newspaper", "Newspaper", "HOLLIS COUNTY HERALD", {
+		"Tuesday, October 3, 2006.",
+		"THIRD DRIVER MISSING ON COUNTY ROAD 9",
+		"A Dayton, Ohio woman is the third motorist reported missing along County Road 9 since August.",
+		"Denise Kowalski, 34, was driving to her sister's in Hollis. Her car was found Sunday on the shoulder near the Pruitt farm, a front tire flat. Her purse was still on the seat.",
+		"\"If your car breaks down out there, stay in your vehicle and lock the doors,\" said Sheriff Tom Boyd. \"Do not accept a ride from anybody.\"",
+	}, "...Stay in your vehicle. Great. Too late for that.")
+	look(R.FridgeNote, "Note", "\"I want that man gone. He was in the yard again last night, watching the house.\" ...Signed J. June?")
+	look(R.OldPlates, "Plates", "Supper plates. The food's gone green. These have been sitting here for days.")
+	look(R.Calendar, "Calendar", "Somebody crossed off every day up to the eighth. Then they just... stopped.")
+	read(R.Journal, "Read the journal", "Journal", "W. WREN - FARM BOOK", {
+		"Sept 18. Hired a man for the harvest. Dale. Says he's from down south. Doesn't talk much, works hard. He can have the loft.",
+		"Sept 26. Dale's put his own padlock on the tack room. Says it's his things. June doesn't like it. I don't either.",
+		"Oct 4. Sheriff came by. Another car out on 9, a woman this time. Dale was gone all night. Says he was coon hunting.",
+		"Oct 7. Looked in the window of the tack room. License plates on the wall. Three different states.",
+		"Oct 8. Told him he's got till Sunday to clear out. He just smiled. June wants to call Tom Boyd. I said I'd handle it.",
+	}, "That's the last entry. October eighth.")
+end
 
 return function(S: Session)
 	local R = S.Refs
 
-	-- Locked-door feedback that knows about the spare key.
+	-- Locked doors talk through Casey. The outside keyholes need a key nobody's got.
 	Doors.Feedback = function(_, message)
-		if message == "It's locked." and not S.Flags.HasKey then
-			S:ThinkAsync("Locked. Gran said she'd leave the key somewhere obvious.")
-		else
-			S:ThinkAsync(message)
-		end
+		S:ThinkAsync(message)
 	end
-	local needKey = function(): (boolean, string?)
-		if S.Flags.HasKey then
+	local fromInside = function(): (boolean, string?)
+		if S:InHouse() then
 			return true
 		end
-		return false, "I need the key for this."
+		return false, "I don't have a key."
 	end
-	S:Door("Front").CanLock = needKey
-	S:Door("Side").CanLock = needKey
+	S:Door("Front").CanLock = fromInside
+	S:Door("Side").CanLock = fromInside
+	S:Door("Front").LockedMessage = "Locked."
+	S:Door("Tack").LockedMessage = "Padlocked. A brand new padlock, on an old barn."
+	-- The side door was left unlocked, standing open.
+	Doors.SetLocked("Side", false)
+	Doors.Open("Side")
+	workspace:SetAttribute("FarmMood", "Day")
+	workspace:SetAttribute("HensIn", false)
+	workspace:SetAttribute("FarmStare", nil)
+	clues(S)
 
+	-- The drive ---------------------------------------------------------------------------------
+	-- (Casey's body waits in the field, out of the car's way, until it stops.)
+	S:Freeze(true)
+	S:Teleport(CFrame.new(3.5, 3.2, -144))
+	local car = R.Car
+	Vehicles.SetHeadlights(car, true)
+	S:Loop("CarEngine", true)
+	S:Loop("CarRadio", true)
+	Director.Send(S.Player, "DriveIn", {
+		Car = car.Model,
+		End = car.Model:GetPivot(),
+		Seat = R.DriverSeat,
+		Speed = CRUISE_SPEED,
+		Cruise = CRUISE_TIME,
+		Stop = STOP_TIME,
+		Lane = 2.8,
+	})
+	local started = os.clock()
+	S:Fade(false, 2.5)
+	task.wait(1.5)
+	S:Think("Gran said the shortcut would save me an hour.")
+	S:Think("That was an hour ago.")
+	S:Think("...Where even is this?")
+	task.wait(math.max(0, CRUISE_TIME - (os.clock() - started)))
+
+	-- Bang.
+	S:Loop("CarRadio", false)
+	S:Sound("TireBlowout")
+	S:Shake(0.9, 1.4)
+	S:SayAsync("Casey", "Whoa, whoa, WHOA-", 2)
+	task.wait(STOP_TIME - 0.5)
+	S:Loop("CarEngine", false, 1.2)
+	task.wait(1.5)
+	S:Think("Okay. Okay. I'm okay.")
+	S:Choice({ "Turn the key" })
+	Audio.Play("EngineCrank", R.CarTrunk)
+	task.wait(1.8)
+	S:Think("Come on...")
+	S:Choice({ "Turn the key" })
+	Audio.Play("EngineCrank", R.CarTrunk, 0.7)
+	task.wait(1.4)
+	S:Think("Nothing. It's dead.")
+	S:Fade(true, 0.8)
+	S:CameraOverride(nil)
+	S:Teleport(R.Spawns.Start)
+	S:Freeze(false)
+	S:Fade(false, 1.2)
 	S:Loop("NightAmbience", true)
 	S:Loop("WindAmbience", true)
-	S:Teleport(R.Spawns.Start)
-	task.wait(0.5)
-	S:Fade(false, 3)
 
-	S:Think("Three hours of gravel roads. Finally.")
-	S:Objective("bag", "Grab your bag from the trunk")
+	-- Hazard lights, ticking away for the rest of the night.
+	S:Spawn(function()
+		local lights = {}
+		for _, p in car.Model:GetChildren() do
+			if p:IsA("BasePart") and p.Name == "TailLight" then
+				table.insert(lights, p)
+			end
+		end
+		local on = false
+		while S.Alive and car.Model.Parent do
+			on = not on
+			for _, p in lights do
+				p.Material = if on then Enum.Material.Neon else Enum.Material.SmoothPlastic
+				p.Color = if on then Color3.fromRGB(255, 120, 40) else Color3.fromRGB(140, 20, 20)
+			end
+			if on and S:Near(R.CarTrunk.Position, 14) then
+				Audio.Play("Hazards", R.CarTrunk)
+			end
+			task.wait(0.55)
+		end
+	end)
+
+	-- The car ------------------------------------------------------------------------------------
+	S:SetObjectives({
+		{ Id = "tire", Text = "Check the car" },
+		{ Id = "phone", Text = "Call for help" },
+	})
+	S:All({
+		function()
+			S:Await(R.FlatTire or R.Car.Parts.Body, "Look at the tire")
+			S:Complete("tire")
+			S.Flags.SawNails = true
+			S:Think("It's shredded. Totally flat.")
+			S:Think("There's... nails in it. A bunch of them.")
+			S:Think("Roofing nails. Where did I even pick up roofing nails?")
+		end,
+		function()
+			S:Text("Gran", "Drive safe sweetie!! Take the County Road 9 shortcut past the old Wren place, saves an hour. See you for supper")
+			S:Hint("Press TAB to check your phone", 6)
+			task.wait(4)
+			S:Text("Me", "car broke down on CR 9. near some farm. can you call someone")
+			task.wait(2)
+			S:Text("Phone", "Message not delivered. No service.")
+			S:Complete("phone")
+			S:Think("No service. Of course there's no service.")
+		end,
+	})
+	S:Objective("bag", "Get your bag from the trunk")
 	S:Await(R.CarTrunk, "Open trunk", S:HandsFree())
 	S:Hold("Bag")
 	S:Complete("bag")
+	S:Think("And no spare. Thanks, Dad.")
+	task.wait(0.5)
+	S:Think("There's a light on up at that house. Somebody has to have a phone.")
 
-	-- Getting in: the key is under the mat.
-	S:Objective("inside", "Get inside the house")
-	S:Spawn(function()
-		S:Await(R.Doormat, "Lift the doormat")
-		S.Flags.HasKey = true
-		R.Doormat.CFrame = R.Doormat.CFrame * CFrame.new(0, 0, 0.8) * CFrame.Angles(math.rad(4), 0, 0)
-		S:Notify("Found: Spare key")
-		S:ThinkAsync("Under the mat. Real secure, Gran.")
-		S:UpdateObjective("inside", "Unlock the front door")
-	end)
-	S:WaitUntil(function()
-		return S:InHouse()
-	end)
-	S:Complete("inside")
-	task.wait(0.6)
-	S:ThinkAsync("Smells like Gran's house. Coffee and old books.")
-
-	S:Objective("drop", "Put your bag in the guest room")
-	S:Await(R.GuestBed, "Drop bag", S:Needs("Bag", "I should grab my bag first."))
-	S:Hold(nil)
-	R.BagOnBed.Transparency = 0
-	S:Complete("drop")
-
-	task.wait(1.5)
-	S:Text("Gran", "Hi sweetie! Did you make it ok? Grandpa's surgery is first thing tomorrow.")
-	task.wait(2.5)
-	S:Text("Gran", "Could you feed Biscuit, shut the hens in before dark, and bring in some wood? Supposed to get cold tonight. Love you!!")
-	S:Hint("Press TAB to check your phone", 6)
-	task.wait(2.5)
-	S:Think("Biscuit, hens, firewood. Got it.")
-
-	S:SetObjectives({
-		{ Id = "cat", Text = "Feed Biscuit" },
-		{ Id = "hens", Text = "Shut the hens in the coop" },
-		{ Id = "wood", Text = "Bring in firewood (0/2)" },
-	})
-
-	local function feedCat()
-		S:Await(R.CatFood, "Take cat food", S:HandsFree())
-		R.CatFood.Transparency = 1
-		S:Hold("CatFood")
-		S:Await(R.CatBowl, "Fill the bowl", S:Needs("CatFood"))
-		Audio.Play("PourFood", R.CatBowl)
-		S:Hold(nil)
-		R.CatFood.Transparency = 0
-		R.CatBowlFood.Transparency = 0
-		S:Complete("cat")
-		S:ThinkAsync("Biscuit? ...Here, kitty kitty.")
-		task.wait(4)
-		S:ThinkAsync("She's probably out hunting mice.")
+	-- Up the driveway ---------------------------------------------------------------------------
+	if R.Mailbox then
+		Interaction.Register(R.Mailbox, "Look", function()
+			S.Flags.SawMail = true
+			S:ThinkAsync("WRENFIELD. It's stuffed with mail. Like nobody's checked it in a week.")
+		end)
 	end
+	S:Objective("help", "Find someone at the farmhouse")
+	S:WaitUntil(function()
+		return S:Near(Vector3.new(-12, 0, -30), 12)
+	end)
+	S:Objective("bell", "Ring the doorbell")
+	for i = 1, 2 do
+		S:Await(R.Doorbell, "Ring the doorbell")
+		Audio.Play("Doorbell", R.Doorbell)
+		task.wait(2.5)
+		if i == 1 then
+			S:Say("Casey", "Hello? Sorry to bother you, my car broke down out on the road...")
+			task.wait(2)
+			S:Think("The TV's on in there. I can hear it.")
+		end
+	end
+	S:Complete("bell")
+	S:Think("Nobody's coming.")
+	S:Think("Maybe they're out back. It's a farm. They're probably doing... farm stuff.")
 
-	local function glimpse()
+	-- Round the back ----------------------------------------------------------------------------
+	S:Objective("around", "Look around the back of the house")
+	if R.HenWater then
+		Interaction.Register(R.HenWater, "Look", function()
+			S.Flags.SawWaterer = true
+			S:ThinkAsync("The chickens' water is bone dry. Nobody's filled this in days.")
+		end)
+	end
+	-- The figure by the trees, and every animal on the farm turning to look at him.
+	S:Spawn(function()
 		local coopArea = Vector3.new(38, 0, 42)
 		S:WaitUntil(function()
-			return S:Near(coopArea, 16)
+			return S:Near(coopArea, 18)
 		end)
 		local man = S:GetStalker()
 		man:Spawn(R.GlimpseSpot)
+		workspace:SetAttribute("FarmStare", man.Head.Position)
 		local start = os.clock()
 		local seen = false
 		while os.clock() - start < 25 do
@@ -7839,28 +8265,116 @@ return function(S: Session)
 			end
 			task.wait(0.1)
 		end
-		if not seen then
-			man:Despawn()
-			return
-		end
-		S:Sound("Stinger")
-		task.wait(1.4)
-		-- He's gone the moment you look away.
-		local t0 = os.clock()
-		while S:LookingAt(man.Head.Position, 0.8) and os.clock() - t0 < 6 do
-			task.wait(0.1)
+		if seen then
+			S:Sound("Stinger")
+			task.wait(1.4)
+			-- Gone the moment you look away.
+			local t0 = os.clock()
+			while S:LookingAt(man.Head.Position, 0.8) and os.clock() - t0 < 6 do
+				task.wait(0.1)
+			end
 		end
 		man:Despawn()
-		S.Flags.SawFigure = true
-		task.wait(0.4)
-		S:Think("...Was someone standing out there?")
-		S:Think("It's deer season. Probably a hunter cutting through.")
+		workspace:SetAttribute("FarmStare", nil)
+		if seen then
+			S.Flags.SawFigure = true
+			task.wait(0.4)
+			S:Think("Hey! Hello?")
+			S:Think("...There was a man out there. In a straw hat. He was looking right at me.")
+			S:Think("Why didn't he say anything?")
+		end
+	end)
+
+	local side = S:Door("Side")
+	S:WaitUntil(function()
+		return S:Near(side.Panel.Position, 8) or S:InHouse()
+	end)
+	S:Complete("around")
+	if not S:InHouse() then
+		S:Think("The side door's open.")
+		S:Objective("in", "Go inside")
+		S:WaitUntil(function()
+			return S:InHouse()
+		end)
+		S:Complete("in")
+	end
+	task.wait(0.4)
+	S:Say("Casey", "Hello? Mr. and Mrs... Wren? The door was open, I'm sorry-")
+	task.wait(1.2)
+	S:Think("Nobody.")
+	S:ThinkAsync("It smells like old coffee in here. And something else.")
+
+	-- The phone ----------------------------------------------------------------------------------
+	S:Objective("call", "Find a phone")
+	S:Await(R.Landline, "Use the phone")
+	S:Freeze(true)
+	Audio.Play("PickUp", R.Landline)
+	S:Sound("DialTone")
+	task.wait(1.2)
+	Telephone.Call(S, "Gran")
+	task.wait(1.5)
+	S:Say("Gran", "Hello?")
+	S:Say("Gran", "Casey? Honey, where are you? You were supposed to be here an hour ago!")
+	S:Choice({ "\"My car broke down on County Road 9. I'm at a farm. The Wren place?\"" })
+	S:Say("Gran", "The Wren place! Oh, Walt and June. Walt used to sell your grandpa hay, back when.")
+	S:Say("Gran", "Are they there? Put June on, I haven't talked to her in years.")
+	local c = S:Choice({ "\"Nobody's home. The side door was open.\"", "\"I... don't know where they are.\"" })
+	if c == 1 then
+		S:Say("Gran", "Open? Out there people never lock a thing. They've probably gone into town.")
+	else
+		S:Say("Gran", "Well, they can't have gone far. They never go anywhere.")
+	end
+	S:Say("Gran", "Listen. Your Uncle Ray can come for you first thing in the morning. He can't drive at night anymore, not with his eyes.")
+	S:Say("Gran", "June won't mind you staying. Stay put, lock the doors, make yourself at home. I'll call their line in the morning.")
+	S:Say("Gran", "And if the power goes, farms like that keep a generator out in the barn.")
+	S:Choice({ "\"Okay. Love you, Gran.\"", "\"Okay. Night, Gran.\"" })
+	Telephone.Hangup(S)
+	S.Flags.CalledGran = true
+	S:Complete("call")
+	S:Freeze(false)
+	Telephone.Enable(S)
+
+	-- Making herself useful ---------------------------------------------------------------------
+	task.wait(1)
+	S:Think("If I'm staying the night in their house, I can at least help out.")
+	S:Think("Somebody's got to feed these animals.")
+	S:SetObjectives({
+		{ Id = "drop", Text = "Put your bag in the spare room" },
+		{ Id = "cat", Text = "Feed the cat" },
+		{ Id = "hens", Text = "Shut the hens in the coop" },
+		{ Id = "wood", Text = "Bring in firewood (0/2)" },
+	})
+
+	local function dropBag()
+		S:Await(R.GuestBed, "Drop bag", S:Needs("Bag", "I should grab my bag first."))
+		S:Hold(nil)
+		R.BagOnBed.Transparency = 0
+		S:Complete("drop")
+	end
+
+	local function feedCat()
+		S:WaitUntil(function()
+			return not S.Held
+		end)
+		S:Await(R.CatFood, "Take cat food", S:HandsFree())
+		R.CatFood.Transparency = 1
+		S:Hold("CatFood")
+		S:Await(R.CatBowl, "Fill the bowl", S:Needs("CatFood"))
+		Audio.Play("PourFood", R.CatBowl)
+		S:Hold(nil)
+		R.CatFood.Transparency = 0
+		R.CatBowlFood.Transparency = 0
+		S:Complete("cat")
+		S:ThinkAsync("Here, kitty kitty...")
+		task.wait(4)
+		S:ThinkAsync("The bowl was licked clean. I bet nobody's fed it in days either.")
 	end
 
 	local function coop()
 		local door = R.CoopDoor :: Doors.Door
+		-- The hens head up their ramp for the night; the door still has to be shut behind them.
+		workspace:SetAttribute("HensIn", true)
 		Audio.Loop("Hens", R.CoopSound, true)
-		S:Spawn(glimpse)
 		while door.IsOpen do
 			door.Changed.Event:Wait()
 		end
@@ -7880,7 +8394,7 @@ return function(S: Session)
 		S:Complete("wood")
 	end
 
-	S:All({ feedCat, coop, firewood })
+	S:All({ dropBag, feedCat, coop, firewood })
 	task.wait(1)
 	Atmosphere.Apply("Evening", 40)
 
@@ -7917,10 +8431,11 @@ return function(S: Session)
 
 	-- Dinner.
 	task.wait(1)
-	S:Think("I'm starving. Gran always keeps TV dinners in the freezer.")
+	S:Think("I'm starving. There's got to be something in the freezer.")
 	S:Objective("dinner", "Make dinner")
 	S:Await(R.Fridge, "Open freezer", S:HandsFree())
 	S:Hold("TVDinner")
+	S:Think("A TV dinner. I'll leave them some money for it.")
 	S:Await(R.Microwave, "Heat it up", S:Needs("TVDinner"))
 	S:Hold(nil)
 	R.MicrowaveLight.Enabled = true
@@ -7938,10 +8453,14 @@ return function(S: Session)
 	S:Hold(nil)
 	R.DinnerPlate.Transparency = 0
 	S:Complete("dinner")
+	if (S.Flags.Clues or 0) >= 3 then
+		S:Think("Gone into town. Sure.")
+	end
 
 	S:Fade(true, 1.5)
 	Atmosphere.Apply("Evening")
-	S:Clock("9:41 PM", "Friday")
+	workspace:SetAttribute("FarmMood", "Night")
+	S:Clock("9:41 PM", "Friday the 13th")
 	S:Fade(false, 2)
 end
 ]]></string>
@@ -7951,8 +8470,9 @@ end
           <Properties>
             <string name="Name">Chapter2</string>
             <string name="Source"><![CDATA[--!strict
--- Chapter 2: Evening. Gran calls. A truck parks at the end of the driveway and kills its lights.
--- Lock up and go to bed.
+-- Chapter 2: Evening. The Wrens' phone rings: Ed Pruitt from the next farm, who hasn't seen
+-- Walt or June in a week and wants to know about their hired man. Then a truck parks at the
+-- end of the driveway and kills its lights. Lock up and go to bed.
 
 local Server = script.Parent.Parent
 local Session = require(Server.Session)
@@ -7962,40 +8482,66 @@ local Telephone = require(script.Parent.Telephone)
 
 type Session = Session.Session
 
+local function pruitt(S: Session)
+	S:Freeze(true)
+	Telephone.Call(S, "Ed Pruitt")
+	task.wait(0.6)
+	S:Say("Pruitt", "Walt? That you?")
+	local c = S:Choice({ "\"No, I'm... my name's Casey. My car broke down out front.\"", "\"The Wrens aren't here.\"" })
+	if c == 1 then
+		S:Say("Pruitt", "Broke down. Huh. This is Ed Pruitt, next farm over. I seen the lights on, figured Walt and June were finally back.")
+	else
+		S:Say("Pruitt", "Ain't here. Well. This is Ed Pruitt, next farm over. I seen the lights on and got my hopes up.")
+	end
+	S:Say("Pruitt", "Ain't seen either one of 'em in near a week. Their truck's just sittin' in the yard.")
+	S:Say("Pruitt", "Sheriff was by Tuesday asking after that hired man of theirs. Dale. Tall fella. Wears a straw hat. Never says much.")
+	if S.Flags.SawFigure then
+		S:Choice({ "\"I saw a man in a straw hat. Out by the trees, when I got here.\"" })
+		S:Say("Pruitt", "...")
+		S:Say("Pruitt", "You lock them doors, hear me? Both of 'em. And you don't open up for him.")
+	else
+		S:Choice({ "\"I haven't seen anybody.\"" })
+		S:Say("Pruitt", "Good. If he comes around, don't you open that door.")
+	end
+	S:Say("Pruitt", "Power goes out here if you look at it funny. Walt keeps a generator in the back of the barn.")
+	S:Say("Pruitt", "I'd come over, but I can't drive at night no more. I'll ring the sheriff again first thing. Night, now.")
+	S:Choice({ "\"Night.\"" })
+	Telephone.Hangup(S)
+	S:Freeze(false)
+end
+
+local function machine(S: Session)
+	local phone = S.Refs.Landline :: BasePart
+	S:Say("Answering machine", "You've reached Walt and June. We're out in the barn, probably. Leave us a message.")
+	Audio.Play("MachineBeep", phone)
+	task.wait(0.8)
+	S:Say("Pruitt", "Walt, it's Ed. Seen your lights on.")
+	S:Say("Pruitt", "Sheriff was by again asking about that hired man of yours. Dale. Says another car turned up out on 9.")
+	S:Say("Pruitt", "...Call me back, would you. I don't like it.")
+	Audio.Play("MachineBeep", phone, 0.6)
+end
+
 return function(S: Session)
 	local R = S.Refs
 	S:Loop("HouseHum", true)
-	task.wait(3)
+	workspace:SetAttribute("FarmMood", "Night")
+	task.wait(4)
 
-	-- Gran's call -------------------------------------------------------------------------
-	S:Sound("PhoneRing")
-	S:Notify("Incoming call: Gran")
-	S:Choice({ "Answer" }, "Gran", "Incoming call")
-	S:Freeze(true)
-	Telephone.Call(S, "Gran")
-	S:Say("Gran", "Hi, honey! Did you find everything okay?")
-	local c = S:Choice({ "\"Yeah, everything's fine.\"", "\"I think I saw someone by the trees earlier.\"" })
-	if c == 2 then
-		S.Flags.ToldGran = true
-		S:Say("Gran", "By the trees? Hm. Probably one of the Dobson boys cutting through to the creek again.")
-		S:Say("Gran", "Lock up tonight anyway, would you? Humor an old woman.")
+	-- The phone rings ---------------------------------------------------------------------------
+	S:Think("...Is that their phone?")
+	S:Objective("ring", "Answer the phone")
+	if Telephone.Ring(S, 24) then
+		pruitt(S)
+		S:Complete("ring")
 	else
-		S:Say("Gran", "Good. You're a lifesaver, you know that?")
+		S:Complete("ring")
+		machine(S)
+		task.wait(0.5)
+		S:Think("Dale. The hired man.")
 	end
-	S:Say("Gran", "The power's been flickering all week. If it goes out, the generator in the barn's got gas in it.")
-	c = S:Choice({ "\"Pull the cord, right?\"", "\"I kind of remember how.\"" })
-	if c == 1 then
-		S:Say("Gran", "That's right. Grandpa says give it a good yank.")
-	else
-		S:Say("Gran", "Gas in, pull the cord. You'll be fine.")
-	end
-	S:Say("Gran", "They won't let me stay with him tonight, so I'm at the motel. The phone number's on the fridge.")
-	S:Say("Gran", "Love you, sweetie.")
-	S:Choice({ "\"Love you too, Gran.\"", "\"Night, Gran.\"" })
-	Telephone.Hangup(S)
-	S:Freeze(false)
+	S.Flags.HeardAboutDale = true
 
-	-- The truck appears while she's talking.
+	-- The truck appears at the end of the driveway.
 	local truck = R.StrangerTruck
 	truck.Model.Parent = workspace:FindFirstChild("Map")
 	Vehicles.SetHeadlights(truck, true)
@@ -8003,8 +8549,8 @@ return function(S: Session)
 	Audio.Loop("TruckIdle", idle, true)
 
 	task.wait(1.5)
-	S:Think("It's way too quiet out here.")
-	Telephone.Enable(S)
+	S:Think("A week. Nobody's seen them in a week.")
+	S:Think("I'm locking every door in this house.")
 
 	-- Lock up -------------------------------------------------------------------------------
 	S:SetObjectives({
@@ -8028,7 +8574,7 @@ return function(S: Session)
 		local truckPos = (truck.Model:GetPivot()).Position + Vector3.new(0, 3, 0)
 		S:LookAt(truckPos, 1.2)
 		S:Think("...Is that a truck at the end of the driveway?")
-		S:Think("Engine's running. Nobody gets out.")
+		S:Think("Right behind my car. Engine's running. Nobody gets out.")
 		task.wait(1.5)
 		Vehicles.SetHeadlights(truck, false)
 		Audio.Loop("TruckIdle", idle, false)
@@ -8043,8 +8589,8 @@ return function(S: Session)
 		S:Complete("curtains")
 		S.Flags.SawTruck = true
 		task.wait(1)
-		S:Think("It's nothing. People pull over to make phone calls all the time.")
-		S:ThinkAsync("...Do they?")
+		S:Think("Maybe it's someone stopping to help. They saw my hazards.")
+		S:ThinkAsync("...Then why'd they turn their lights off?")
 	end
 
 	S:All({
@@ -8058,7 +8604,7 @@ return function(S: Session)
 	})
 
 	task.wait(1)
-	S:Hint("There's a phone in the kitchen if you need it.", 6)
+	S:Hint("The kitchen phone works. You can call the sheriff any time.", 7)
 	S:Objective("bed", "Go to bed")
 	S:Await(R.GuestBed, "Go to sleep", S:HandsFree())
 	S:Freeze(true)
@@ -8083,8 +8629,9 @@ end
           <Properties>
             <string name="Name">Chapter3</string>
             <string name="Source"><![CDATA[--!strict
--- Chapter 3: 1:17 AM. Three knocks. A man on the porch asks to use the phone.
--- Then the power dies, and the generator is in the barn.
+-- Chapter 3: 1:17 AM. Three knocks. Dale, the hired man, is on the porch, and he's seen the
+-- little red car out on the road. Then the power dies, and the generator is in the barn,
+-- beside the room he keeps padlocked.
 --
 -- Returns one of:
 --   "WrongDoor"                       you let him in
@@ -8139,9 +8686,9 @@ local function breakIn(S: Session, doorId: string): string
 			end
 			task.wait(0.9)
 		end
-		S:Say("Man", "I know you're in there!")
+		S:Say("Dale", "I know you're in there, darlin'!")
 		task.wait(1.2)
-		S:Say("Man", "Fine.")
+		S:Say("Dale", "Fine.")
 		S:Objective("hide", "Hide")
 		man:SetSpeed(Config.StalkerWalkSpeed + 2)
 		man:GoTo("GuestOut")
@@ -8189,7 +8736,7 @@ local function pursue(S: Session): string
 				if not announced then
 					announced = true
 					man:Face(S:Position())
-					S:SayAsync("Man", "Hey!", 1.5)
+					S:SayAsync("Dale", "Hey!", 1.5)
 					S:Loop("ChaseMusic", true)
 					task.wait(0.9)
 				end
@@ -8256,6 +8803,55 @@ local function pursue(S: Session): string
 	return "Caught"
 end
 
+-- His room. The padlock's hanging open now: he came in here before he cut the power. The gas
+-- can is in here, and so is everything he's taken.
+local function tackRoom(S: Session)
+	local R = S.Refs
+	S:ThinkAsync("That back room had a padlock on it. It's hanging open.")
+
+	local function look(part: Instance?, flag: string, thought: string)
+		if part then
+			Interaction.Register(part, "Look", function()
+				S.Flags[flag] = true
+				S:ThinkAsync(thought)
+			end)
+		end
+	end
+	look(R.TrophyWall, "SawWall", "Polaroids. Dozens. People standing by their cars on the side of a road. Smiling, like someone stopped to help.")
+	look(R.Purse, "SawPurse", "A woman's purse. There's a wallet in it. June Wren.")
+	look(R.WaltCap, "SawCap", "\"WREN FARM.\" Walt's cap. It's just... sitting here.")
+	look(R.Camera, "SawCamera", "An instant camera. There's a fresh pack of film in it.")
+	look(R.Plates, "SawPlates", "License plates. Ohio. Iowa. Texas. Eleven of them.")
+	look(R.Wallets, "SawWallets", "A crate full of wallets. I'm not touching them.")
+	look(R.KeyBoard, "SawKeys", "Car keys. Dozens. Every one with a different keychain.")
+	look(R.RoadMap, "SawMap", "County Road 9. Little red X's all along it. One of them says WREN.")
+	look(R.ClothesPile, "SawClothes", "Clothes. A windbreaker, sneakers... a denim jacket with a Dayton patch on it.")
+
+	-- Walking in.
+	S:WaitUntil(function()
+		return S:InZone(R.TackZone)
+	end)
+	S:Freeze(true)
+	local wall = R.TrophyWall :: BasePart?
+	if wall then
+		S:LookAt(wall.Position, 1.4)
+	end
+	S:Sound("Stinger")
+	task.wait(1.2)
+	S:Think("Oh my god.")
+	S:Think("Licenses. Photos. All these people.")
+	S:Think("That's a map of the county road. He marked where they... where they broke down.")
+	local nails = R.NailBox :: BasePart?
+	if nails then
+		S:LookAt(nails.Position, 1)
+	end
+	S:Think("Roofing nails. Like the ones in my tire.")
+	S:Think("He made them break down. He made ME break down.")
+	S.Flags.FoundTrophies = true
+	S:Freeze(false)
+	S:Objective("gas", "Take the gas can and get out")
+end
+
 return function(S: Session): string
 	local R = S.Refs
 	local man = S:GetStalker()
@@ -8294,7 +8890,8 @@ return function(S: Session): string
 				S:Freeze(true)
 				S:CameraOverride(R.Spawns.Peephole, 105)
 				S.Flags.UsedPeephole = true
-				S:Think("A man. Forties, maybe. Ball cap. I've never seen him before.")
+				S:Think("A tall man in a straw hat. Overalls. Just standing there, smiling at the door.")
+				S:Think(if S.Flags.HeardAboutDale then "...Dale." else "Is that the man from the trees?")
 				task.wait(0.5)
 				S:CameraOverride(nil)
 				lookedThrough = true
@@ -8325,10 +8922,11 @@ return function(S: Session): string
 	S:Freeze(true)
 	S:CameraOverride(nil)
 	S:LookAt(frontPanel.Position + Vector3.new(0, 1, 0), 0.8)
-	S:Say("Man", "Hello? ...Sorry. I know it's late.")
-	S:Say("Man", "My truck slid into the ditch out on the county road. Phone's got no signal out here.")
-	S:Say("Man", "Could I come in and use your phone? I'll only be a minute.")
-	local choice = S:Choice({ "\"Sure. Come on in.\"", "\"I'll call someone for you. Just wait there.\"", "[Stay quiet]" }, nil, nil, 15)
+	S:Say("Man", "Evenin'. ...Sorry. I know it's late.")
+	S:Say("Man", "Saw a little red car broke down out on the road. That yours?")
+	S:Say("Dale", "Name's Dale. I work for Walt. Help out around the place.")
+	S:Say("Dale", "Why don't you let me in, now. Gettin' cold out here.")
+	local choice = S:Choice({ "\"Okay. Come in.\"", "\"I already called someone. They're on their way.\"", "[Stay quiet]" }, nil, nil, 15)
 
 	if choice == 1 then
 		-- Ending: Wrong Door.
@@ -8340,18 +8938,17 @@ return function(S: Session): string
 		Doors.Open("Front", 0.8)
 		man:MoveTo(Vector3.new(-12, 1, -17.5), { Radius = 1 })
 		man:Face(S:Position())
-		S:Say("Man", "Thanks. Real kind of you.")
-		S:Say("Man", "Phone in the kitchen?")
+		S:Say("Dale", "Thank you kindly.")
 		man:Face(S:Position())
 		task.wait(0.8)
-		S:Say("Man", "Your grandparents home?")
-		local c = S:Choice({ "\"They're asleep upstairs.\"", "\"It's just me tonight.\"" })
+		S:Say("Dale", "Walt and June home?")
+		local c = S:Choice({ "\"They're asleep in the back.\"", "\"It's just me tonight.\"" })
 		if c == 1 then
-			S:Say("Man", "Upstairs.")
-			S:Say("Man", "Funny. This house ain't got an upstairs.")
+			S:Say("Dale", "Asleep.")
+			S:Say("Dale", "...No. They ain't.")
 		else
-			S:Say("Man", "Just you.")
-			S:Say("Man", "...Okay.")
+			S:Say("Dale", "Just you.")
+			S:Say("Dale", "...That's good.")
 		end
 		Doors.Close("Front", 0.4)
 		Doors.SetLocked("Front", true)
@@ -8360,28 +8957,29 @@ return function(S: Session): string
 		Caught.Play(S)
 		return "WrongDoor"
 	elseif choice == 2 then
-		S:Say("Man", "No, no. Don't wake anybody up on my account.")
-		S:Say("Man", "Walt home? Me and Walt go way back.")
-		local c = S:Choice({ "\"He's asleep.\"", "\"He's in the hospital.\"", "[Say nothing]" }, nil, nil, 12)
+		S:Say("Dale", "Called someone. Huh.")
+		S:Say("Dale", "Ain't nobody coming out this far. Not this late.")
+		S:Say("Dale", "Walt say you could stay here?")
+		local c = S:Choice({ "\"June said it was fine.\"", "\"Walt did.\"", "[Say nothing]" }, nil, nil, 12)
 		if c == 1 then
-			S:Say("Man", "...Sure he is.")
+			S:Say("Dale", "June said that.")
+			task.wait(1.2)
+			S:Say("Dale", "...June did.")
 		elseif c == 2 then
-			S.Flags.ToldAlone = true
-			S:Say("Man", "Hospital. Huh.")
-			S:Say("Man", "Sorry to hear that.")
+			S:Say("Dale", "...Sure he did.")
 		else
-			S:Say("Man", "...")
+			S:Say("Dale", "...")
 		end
-		S:Say("Man", "Alright. I'll walk on up to the Pruitt place. Night, now.")
+		S:Say("Dale", "Well. I'll be out in the barn. If you need anything.")
 		walkAway(S)
 	else
 		Audio.Play("Knock", frontPanel)
 		task.wait(1)
-		S:Say("Man", "I can see the light on in there.")
+		S:Say("Dale", "I can see the light on in there, darlin'.")
 		local front = S:Door("Front")
 		if not front.Locked then
 			-- He just walks in.
-			S:Say("Man", "...Door's open.")
+			S:Say("Dale", "...Door's open.")
 			S:Freeze(false)
 			Doors.Open("Front", 0.6)
 			S:Sound("Stinger")
@@ -8390,7 +8988,7 @@ return function(S: Session): string
 		end
 		Audio.Play("DoorLocked", frontPanel)
 		task.wait(1.2)
-		S:Say("Man", "Okay. Okay.")
+		S:Say("Dale", "Okay. Okay. I got all night.")
 		walkAway(S)
 	end
 	S:Freeze(false)
@@ -8398,6 +8996,7 @@ return function(S: Session): string
 	task.wait(2.5)
 	S:Think("He's not walking toward the road.")
 	S:Think("He's walking toward the barn.")
+	S:Think("He lives here. He's been out there the whole time.")
 	S:Objective("locks", "Make sure the doors are locked")
 	S:ThinkAsync("Should I call someone? There's a phone in the kitchen.")
 
@@ -8416,19 +9015,26 @@ return function(S: Session): string
 	S:Loop("HouseHum", false)
 	S.Flags.LineDead = true
 	R.LoftLantern.Enabled = true
+	-- He's been in his room: the padlock's left hanging open.
+	Doors.SetLocked("Tack", false)
+	local padlock = R.TackPadlock :: Model?
+	if padlock then
+		padlock:PivotTo(padlock:GetPivot() * CFrame.new(0, -0.45, 0) * CFrame.Angles(0, 0, math.rad(35)))
+	end
 	S:Shake(0.15, 0.4)
 	task.wait(1.2)
 	S:Think("No. No, no, no.")
 	S:Loop("DreadDrone", true, 4)
 
 	S:Objective("flashlight", "Find a flashlight")
-	S:Think("Gran keeps a flashlight in the kitchen drawer.")
+	S:Think("There's always a flashlight in the kitchen drawer. Always.")
 	S:Await(R.Drawer, "Search the drawer")
 	S.Player:SetAttribute("HasFlashlight", true)
 	S:Notify("Flashlight")
 	S:Hint("Press F to turn the flashlight on and off", 7)
 	task.wait(1)
-	S:Think("The generator. Gran said it's got gas.")
+	S:Think("The generator. In the back of the barn.")
+	S:Think("Which is where he went.")
 	S:Objective("power", "Start the generator in the barn")
 
 	-- Barn: optional things to find in the loft.
@@ -8451,7 +9057,7 @@ return function(S: Session): string
 		S:Spawn(function()
 			S:Hold("Photo")
 			S:Think("A Polaroid. It's still a little tacky.")
-			S:Think("That's my car. In the driveway. Today.")
+			S:Think("That's me. Walking up the driveway. Today.")
 			S:Sound("Stinger")
 			task.wait(1)
 			S:Hold(nil)
@@ -8463,8 +9069,9 @@ return function(S: Session): string
 	end)
 	S:ThinkAsync("Okay. Generator's in the back corner.")
 	S:Await(R.Generator, "Start the generator")
-	S:Think("The tank's bone dry. Gran said it was full...")
+	S:Think("The tank's bone dry.")
 	S:Objective("gas", "Find gas for the generator")
+	tackRoom(S)
 	S:Await(R.GasCan, "Take gas can", S:HandsFree())
 	R.GasCan.Transparency = 1
 	S:Hold("GasCan")
@@ -8574,13 +9181,13 @@ local CHECKPOINTS: { [string]: { Spot: string, Look: string, Him: string, HimFac
 }
 
 local TAUNTS = {
-	"Come on out. I just wanna talk.",
-	"I saw your little red car. Real nice.",
-	"Walt's grandkid, huh? You got his eyes. I saw 'em from the trees.",
+	"Come on out, darlin'. I just wanna talk.",
+	"I saw your little red car. Real nice. Shame about the tire.",
+	"Walt and June didn't like hide and seek neither.",
 	"Nobody's coming out here. You know that, right?",
-	"I've been real patient.",
-	"I been sleeping in that barn all week. Your granddad never even noticed.",
-	"I just need the truck keys. That's all. Then I'm gone.",
+	"You went in my room. I know you did. You touched my things.",
+	"Them nails took me all afternoon, you know. Just for you.",
+	"I got a picture of you already. I want one more.",
 }
 
 type Outcome = "Caught" | "Survived"
@@ -8617,7 +9224,7 @@ return function(S: Session, entry: string): string
 			task.wait(math.random(9, 14))
 			if not S.Flags.Paused then
 				i = i % #order + 1
-				S:SayAsync("Man", order[i])
+				S:SayAsync("Dale", order[i])
 			end
 		end
 	end)
@@ -8636,7 +9243,7 @@ return function(S: Session, entry: string): string
 		if playerSpotKey() ~= key or S.Player:GetAttribute("Invisible") then
 			Audio.Play("DoorOpen", spot.Front.Position + Vector3.new(0, 4, 0), 0.6)
 			task.wait(1.4)
-			S:SayAsync("Man", "Hm.", 1.2)
+			S:SayAsync("Dale", "Hm.", 1.2)
 			return "Survived"
 		end
 		-- He's right outside the slats.
@@ -8647,17 +9254,17 @@ return function(S: Session, entry: string): string
 		}, Config.BreathCapacity + 5, false)
 		S:Loop("Heartbeat", false)
 		if S.FlashlightOn then
-			S:SayAsync("Man", "...There's a light in there.", 2)
+			S:SayAsync("Dale", "...There's a light in there.", 2)
 			task.wait(1)
 			return "Caught"
 		end
 		if held ~= true then
 			task.wait(0.4)
-			S:SayAsync("Man", "There you are.", 2)
+			S:SayAsync("Dale", "There you are.", 2)
 			task.wait(0.6)
 			return "Caught"
 		end
-		S:SayAsync("Man", "...", 1.5)
+		S:SayAsync("Dale", "...", 1.5)
 		task.wait(1.5)
 		S.Flags.SurvivedCheck = true
 		return "Survived"
@@ -8680,7 +9287,7 @@ return function(S: Session, entry: string): string
 				return "Survived"
 			end
 			S:Loop("ChaseMusic", true)
-			S:SayAsync("Man", "There you are!", 1.5)
+			S:SayAsync("Dale", "There you are!", 1.5)
 			local result = man:Chase(S.Player, flashlight, 4)
 			S:Loop("ChaseMusic", false, 2)
 			if result == "Caught" then
@@ -8691,7 +9298,7 @@ return function(S: Session, entry: string): string
 				if key then
 					man:GoTo(spots[key].SearchPoint)
 					man:Face(spots[key].Front.Position)
-					S:SayAsync("Man", "I saw that.", 1.5)
+					S:SayAsync("Dale", "I saw that.", 1.5)
 					task.wait(0.8)
 				end
 				return "Caught"
@@ -8786,7 +9393,7 @@ return function(S: Session, entry: string): string
 		Audio.Play("Siren", police.Parts.Body)
 		S:Sound("Siren")
 		task.wait(1.5)
-		S:Say("Man", "...!")
+		S:Say("Dale", "...!")
 		man:SetSpeed(Config.StalkerChaseSpeed)
 		S:Spawn(function()
 			-- Out the way he came in.
@@ -8809,15 +9416,19 @@ return function(S: Session, entry: string): string
 		S:WaitUntil(function()
 			return not S.Player:GetAttribute("Hidden") or os.clock() - start > 25
 		end)
-		S:Say("Deputy", "Hey. Hey, you're okay. You called in about the man at the door?")
+		S:Say("Deputy", "Hey. Hey, you're okay. You're the one who called from the Wren place?")
 		S:Say("Deputy", "We've got two more cars coming. He won't get far on foot.")
+		if S.Flags.FoundTrophies then
+			S:Choice({ "\"There's a room in the barn. You need to see what's in it.\"" })
+			S:Say("Deputy", "...Show me.")
+		end
 		task.wait(1)
 		S:Fade(true, 3)
 		return "BlueLights"
 	end
 
-	-- Nobody's coming. He gives up, takes Grandpa's truck and leaves.
-	S:Say("Man", "...Fine. Keep your secrets.")
+	-- Nobody's coming. He gives up, takes Walt's truck and leaves.
+	S:Say("Dale", "...Fine. You keep hidin'. I know where you broke down.")
 	man:SetSpeed(Config.StalkerWalkSpeed)
 	S:Spawn(function()
 		man:GoTo("LR_Front")
@@ -8831,7 +9442,7 @@ return function(S: Session, entry: string): string
 	Audio.Play("TruckIdle", R.WaltTruck.Parts.Hood.Position)
 	task.wait(2)
 	R.WaltTruck.Model.Parent = nil
-	S:Think("An engine. Grandpa's truck.")
+	S:Think("An engine. Walt's truck.")
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)
 	Atmosphere.Apply("Dawn")
@@ -8845,7 +9456,8 @@ end
           <Properties>
             <string name="Name">Props</string>
             <string name="Source"><![CDATA[--!strict
--- Small optional interactions that make the house feel lived in.
+-- Small optional interactions that make the house feel lived in, and lived in until very
+-- recently.
 
 local Server = script.Parent.Parent
 local Session = require(Server.Session)
@@ -8859,34 +9471,45 @@ local Props = {}
 function Props.Setup(S: Session)
 	local R = S.Refs
 
-	-- The TV: static and a blue glow.
+	-- The TV: static and a blue glow. Somebody left it on, and it's been on ever since; you can
+	-- hear it from the porch.
 	local tvOn = false
-	Interaction.Register(R.TVScreen, "Turn on TV", function()
-		if S.Flags.Power == false then
-			S:ThinkAsync("No power.")
-			return
-		end
-		tvOn = not tvOn
-		Interaction.SetPrompt(R.TVScreen, if tvOn then "Turn off TV" else "Turn on TV")
-		Audio.Loop("TVStatic", R.TVScreen, tvOn)
-		R.TVScreen.Material = if tvOn then Enum.Material.Neon else Enum.Material.Glass
-		R.TVScreen.Color = if tvOn then Color3.fromRGB(70, 90, 120) else Color3.fromRGB(18, 20, 22)
-		if tvOn then
-			S:ThinkAsync("Three channels and they're all infomercials.")
+	local function setTV(on: boolean)
+		tvOn = on
+		Interaction.SetPrompt(R.TVScreen, if on then "Turn off TV" else "Turn on TV")
+		Audio.Loop("TVStatic", R.TVScreen, on)
+		R.TVScreen.Material = if on then Enum.Material.Neon else Enum.Material.Glass
+		R.TVScreen.Color = if on then Color3.fromRGB(70, 90, 120) else Color3.fromRGB(18, 20, 22)
+		if on then
 			S:Spawn(function()
 				while tvOn and S.Alive and S.Flags.Power ~= false do
 					R.TVLight.Brightness = 0.6 + math.random() * 0.8
 					task.wait(0.12 + math.random() * 0.25)
 				end
 				R.TVLight.Brightness = 0
+				if tvOn and S.Flags.Power == false then
+					-- The power cut: the hiss stops dead.
+					tvOn = false
+					Audio.Loop("TVStatic", R.TVScreen, false)
+					Interaction.SetPrompt(R.TVScreen, "Turn on TV")
+				end
 			end)
 		else
 			R.TVLight.Brightness = 0
 		end
+	end
+	Interaction.Register(R.TVScreen, "Turn off TV", function()
+		if S.Flags.Power == false then
+			S:ThinkAsync("No power.")
+			return
+		end
+		setTV(not tvOn)
+		S:ThinkAsync(if tvOn then "Just static. Every channel." else "That's better. ...It's so quiet.")
 	end)
+	setTV(true)
 
 	Interaction.Register(R.GranPhoto, "Look", function()
-		S:ThinkAsync("Gran and Grandpa on their wedding day. 1971. Grandpa had hair, once.")
+		S:ThinkAsync("Walt and June Wren on their wedding day. 1971. They look so happy.")
 	end)
 
 	Interaction.Register(R.Meter, "Look", function()
@@ -8899,7 +9522,11 @@ function Props.Setup(S: Session)
 
 	local carParts = R.Car.Parts
 	Interaction.Register(carParts.Body, "Look", function()
-		S:ThinkAsync("My car. Two hundred thousand miles and still going.")
+		if S.Flags.SawTruck then
+			S:ThinkAsync("My car. The hazards are still blinking. Somebody out there can see them.")
+		else
+			S:ThinkAsync("My car. Two hundred thousand miles, and it dies here.")
+		end
 	end)
 end
 
@@ -8911,7 +9538,8 @@ return Props
           <Properties>
             <string name="Name">Telephone</string>
             <string name="Source"><![CDATA[--!strict
--- The kitchen landline. Calling the sheriff before things go wrong decides the good ending.
+-- The Wrens' kitchen landline. Calling the sheriff before things go wrong decides the good
+-- ending. It also rings once, in Chapter 2.
 
 local Server = script.Parent.Parent
 local Session = require(Server.Session)
@@ -8931,6 +9559,66 @@ function Telephone.Hangup(S: Session)
 	Director.Send(S.Player, "PhoneCall", nil)
 end
 
+local function callSheriff(S: Session)
+	Telephone.Call(S, "Sheriff's Office")
+	task.wait(1.5)
+	S:Say("Dispatcher", "Hollis County Sheriff's Office.")
+	if S.Flags.CalledSheriff then
+		S:Say("Dispatcher", "Hon, I've already got a deputy headed your way. Stay inside and keep those doors locked.")
+		return
+	end
+	if S.Flags.Knocked then
+		local a = S:Choice({ "\"A man just knocked on the door. He says he works here. Dale.\"", "\"Sorry. Never mind.\"" })
+		if a == 1 then
+			S:Say("Dispatcher", "Where are you calling from?")
+			S:Choice({ "\"The Wren farm. On County Road 9. My car broke down and the Wrens are gone.\"" })
+			S:Say("Dispatcher", "The Wren place...")
+			S:Say("Dispatcher", "Okay. Listen to me. Stay inside, keep the doors locked, and don't you open them for anybody. Not for him.")
+			S:Say("Dispatcher", "I've got a deputy coming to you right now. County's big, so it's going to be a little while.")
+			S.Flags.CalledSheriff = true
+		else
+			S:Say("Dispatcher", "...Alright. Call back if you need us.")
+		end
+		return
+	end
+	local options = { "\"My car broke down on County Road 9. I'm at the Wren farm. Nobody's here.\"", "\"Sorry. Wrong number.\"" }
+	if S.Flags.SawTruck then
+		options[1] = "\"I'm at the Wren farm on County Road 9. There's a truck at the end of the driveway. Lights off.\""
+	end
+	local a = S:Choice(options)
+	if a == 1 then
+		S:Say("Dispatcher", "The Wren farm? Are you somewhere safe right now? Inside?")
+		S:Choice({ "\"I'm in their house. The door was open.\"" })
+		if S.Flags.SawFigure or S.Flags.HeardAboutDale then
+			S:Choice({ "\"And there's a man. A tall man in a straw hat. I think he's watching the house.\"" })
+			S:Say("Dispatcher", "...Okay. Stay inside and lock the doors. I'm sending a deputy out to you now.")
+		else
+			S:Say("Dispatcher", "Alright. You stay put and keep the doors locked. I'll send a deputy by to check on you when one frees up.")
+		end
+		S.Flags.CalledSheriff = true
+	end
+end
+
+local function callGran(S: Session)
+	Telephone.Call(S, "Gran")
+	task.wait(1.5)
+	S:Say("Gran", "Hello? ...Casey? Honey, it's late. Is everything alright?")
+	if S.Flags.Knocked then
+		S:Choice({ "\"Gran, there's a man here. He says he works for the Wrens. Something's really wrong.\"" })
+		S:Say("Gran", "Hang up and call the sheriff. Right now, Casey. Right now.")
+		if not S.Flags.CalledSheriff then
+			S:Say("Gran", "Hollis County. Go on. I'm calling Ray.")
+		end
+		return
+	end
+	local c = S:Choice({ "\"I just wanted to hear your voice.\"", "\"I think someone's outside.\"" })
+	if c == 2 then
+		S:Say("Gran", "Outside? Then you call the sheriff, sweetheart. Don't you worry about bothering anybody.")
+	else
+		S:Say("Gran", "Oh, sweetie. Try and get some sleep. Ray'll be there by seven.")
+	end
+end
+
 local function useLandline(S: Session)
 	Audio.Play("PickUp", S.Refs.Landline)
 	if S.Flags.LineDead then
@@ -8940,43 +9628,11 @@ local function useLandline(S: Session)
 		return
 	end
 	S:Sound("DialTone")
-	local c = S:Choice({ "Call the sheriff's office", "Call Gran's motel", "Hang up" }, nil, "Who do you call?")
+	local c = S:Choice({ "Call the sheriff's office", "Call Gran", "Hang up" }, nil, "Who do you call?")
 	if c == 1 then
-		Telephone.Call(S, "Sheriff's Office")
-		task.wait(1.5)
-		S:Say("Dispatcher", "Hollis County Sheriff's Office.")
-		if S.Flags.CalledSheriff then
-			S:Say("Dispatcher", "Hon, I've already got a deputy headed your way. Stay inside and keep those doors locked.")
-		elseif S.Flags.Knocked then
-			local a = S:Choice({ "\"A man just knocked on our door. Now he's walking around outside.\"", "\"Sorry. Never mind.\"" })
-			if a == 1 then
-				S:Say("Dispatcher", "Okay. Are you alone in the house?")
-				S:Choice({ "\"Yes. My grandparents are at the hospital in the city.\"", "\"...Yes.\"" })
-				S:Say("Dispatcher", "Alright. Stay inside, keep the doors locked, and don't open them for anybody.")
-				S:Say("Dispatcher", "I'm sending a deputy out to you now. County's big, so it'll be a little while.")
-				S.Flags.CalledSheriff = true
-			else
-				S:Say("Dispatcher", "...Alright. Call back if you need us.")
-			end
-		else
-			local a = S:Choice({ "\"There's a truck parked at the end of our driveway. Lights off.\"", "\"Sorry. Wrong number.\"" })
-			if a == 1 then
-				S:Say("Dispatcher", "Is anybody approaching the house?")
-				S:Choice({ "\"No. It's just sitting there.\"", "\"I don't think so.\"" })
-				S:Say("Dispatcher", "Could be a hunter sleeping in his cab. Happens a lot this time of year.")
-				S:Say("Dispatcher", "I'll have a deputy swing by when one frees up. Keep your doors locked, okay?")
-				S.Flags.CalledSheriff = true
-			end
-		end
+		callSheriff(S)
 	elseif c == 2 then
-		Telephone.Call(S, "Pinewood Motor Inn")
-		task.wait(1.5)
-		S:Say("Clerk", "Pinewood Motor Inn, front desk.")
-		S:Choice({ "\"Room twelve, please. Margaret Hale.\"" })
-		S:Say("Clerk", "One sec...")
-		task.wait(2.5)
-		S:Say("Clerk", "No answer, sorry. She might still be over at the hospital.")
-		S:Choice({ "\"Okay. Thanks.\"" })
+		callGran(S)
 	end
 	Telephone.Hangup(S)
 end
@@ -8988,7 +9644,11 @@ function Telephone.Enable(S: Session)
 	end
 	S.Flags.LandlineEnabled = true
 	Interaction.Register(S.Refs.Landline, "Use the phone", function()
-		if S.Flags.OnCall or S.Flags.NoPhone then
+		if S.Flags.Ringing then
+			S.Flags.Answered = true
+			return
+		end
+		if S.Flags.OnCall or S.Flags.NoPhone or S.Flags.Reading then
 			return
 		end
 		S.Flags.OnCall = true
@@ -8999,6 +9659,32 @@ function Telephone.Enable(S: Session)
 			S.Flags.OnCall = false
 		end)
 	end)
+end
+
+-- Rings the landline until it's answered or `timeout` seconds pass. Returns whether it was
+-- picked up; the caller plays the conversation.
+function Telephone.Ring(S: Session, timeout: number): boolean
+	local phone = S.Refs.Landline :: BasePart
+	Telephone.Enable(S)
+	S.Flags.Ringing = true
+	S.Flags.Answered = false
+	Interaction.SetPrompt(phone, "Answer the phone")
+	local start = os.clock()
+	S:Spawn(function()
+		while S.Flags.Ringing and S.Alive do
+			Audio.Play("LandlineRing", phone)
+			task.wait(3.2)
+		end
+	end)
+	S:WaitUntil(function()
+		return S.Flags.Answered or os.clock() - start > timeout
+	end, 0.1)
+	S.Flags.Ringing = false
+	Interaction.SetPrompt(phone, "Use the phone")
+	if S.Flags.Answered then
+		Audio.Play("PickUp", phone)
+	end
+	return S.Flags.Answered == true
 end
 
 return Telephone
@@ -9036,6 +9722,7 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local Livestock = require(script.Livestock)
+local DriveIn = require(script.DriveIn)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
 local TouchControls = require(script.TouchControls)
@@ -9188,6 +9875,9 @@ local handlers: { [string]: (any) -> () } = {
 	end,
 	Shake = function(p)
 		CameraController.Shake(p.Intensity, p.Duration)
+	end,
+	DriveIn = function(p)
+		DriveIn.Play(p)
 	end,
 	SetView = function(p)
 		CameraController.SetView(p.Yaw, p.Pitch)
@@ -9554,6 +10244,14 @@ function CameraController.LookAt(position: Vector3, time: number)
 	}
 end
 
+-- Moves the current override without resetting where the player has looked within it (for a
+-- camera riding in a moving car).
+function CameraController.MoveOverride(cf: CFrame)
+	if override then
+		override.CFrame = cf
+	end
+end
+
 function CameraController.SetOverride(cf: CFrame?, fov: number?, freeLook: number?)
 	if cf then
 		override = { CFrame = cf, FOV = fov, FreeLook = freeLook }
@@ -9718,6 +10416,113 @@ return CameraController
         </Item>
         <Item class="ModuleScript" referent="50">
           <Properties>
+            <string name="Name">DriveIn</string>
+            <string name="Source"><![CDATA[--!strict
+-- The opening shot: Casey's car coming down County Road 9 at sunset, from the driver's seat.
+--
+-- The server leaves the car parked where it ends up (on the shoulder by the Wrens' driveway)
+-- and sends this the car, its final pose and the timings. This client slides its own copy
+-- of the car back up the road and drives it in: a steady cruise, then the blowout, a lurch,
+-- and a slow, wobbling pull onto the shoulder. The camera rides in the driver's seat.
+-- The server plays the engine, the bang and Casey's lines on the same clock.
+
+local RunService = game:GetService("RunService")
+
+local CameraController = require(script.Parent.CameraController)
+
+local DriveIn = {}
+
+export type Params = {
+	Car: Model,
+	End: CFrame, -- where the car comes to rest (its pivot)
+	Seat: CFrame, -- the driver's eye, in the car's space
+	Speed: number, -- studs per second while cruising
+	Cruise: number, -- seconds of cruising before the tire goes
+	Stop: number, -- seconds from the blowout to standing still
+	Lane: number, -- how far left of the end pose the car drives, in studs
+}
+
+local BIND = "ToldDriveIn"
+local playing = false
+
+local function smooth(a: number): number
+	a = math.clamp(a, 0, 1)
+	return a * a * (3 - 2 * a)
+end
+
+function DriveIn.Play(p: Params)
+	if playing then
+		RunService:UnbindFromRenderStep(BIND)
+	end
+	local car = p.Car
+	local finish = p.End
+	-- The same pose with the tilt from the flat tyre taken out.
+	local flat = CFrame.lookAt(finish.Position, finish.Position + finish.LookVector * Vector3.new(1, 0, 1))
+	local forward = flat.LookVector
+	local right = flat.RightVector
+	local v = p.Speed
+	local total = v * p.Cruise + v * p.Stop / 2
+
+	local function poseAt(t: number): (CFrame, number)
+		-- Distance still to go, and how far into the stop we are.
+		local s, stopping = 0, 0
+		if t < p.Cruise then
+			s = -total + v * t
+		else
+			local u = math.min(t - p.Cruise, p.Stop)
+			s = -v * p.Stop / 2 + v * u - v * u * u / (2 * p.Stop)
+			stopping = u / p.Stop
+		end
+		local lateral = -p.Lane * (1 - smooth(stopping))
+		-- After the bang: a pull to the left, caught, then a sag onto the bad corner.
+		local wobble = 0
+		if stopping > 0 then
+			wobble = math.sin(stopping * math.pi * 3) * math.rad(4) * (1 - stopping)
+		end
+		-- Steering onto the shoulder: the slope of the sideways move against the forward one.
+		local steer = math.atan(p.Lane * 6 * stopping / (p.Stop * v))
+		local pos = flat.Position + forward * s + right * lateral
+		local cf = CFrame.lookAt(pos, pos + forward) * CFrame.Angles(0, wobble - steer, 0)
+		cf = cf:Lerp(CFrame.new(pos) * finish.Rotation, smooth(stopping))
+		-- Road rumble while moving.
+		local moving = if stopping > 0 then 1 - stopping else 1
+		cf *= CFrame.new(0, math.sin(t * 17) * 0.02 * moving, 0)
+		return cf, stopping
+	end
+
+	local startCF = poseAt(0)
+	car:PivotTo(startCF)
+	CameraController.SetOverride(startCF * p.Seat, 72, 40)
+
+	-- Runs just before the camera each frame, so the car and the eye inside it never drift apart.
+	playing = true
+	local start = os.clock()
+	local duration = p.Cruise + p.Stop
+	RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value - 1, function()
+		local t = os.clock() - start
+		if t >= duration or not car.Parent then
+			RunService:UnbindFromRenderStep(BIND)
+			playing = false
+			if car.Parent then
+				car:PivotTo(finish)
+				CameraController.MoveOverride(finish * p.Seat)
+			end
+			return
+		end
+		local cf, stopping = poseAt(t)
+		car:PivotTo(cf)
+		-- The driver's head lurches with the car after the bang.
+		local jolt = if stopping > 0 and stopping < 0.35 then CFrame.Angles(0, 0, math.sin(t * 23) * 0.012) else CFrame.new()
+		CameraController.MoveOverride(cf * p.Seat * jolt)
+	end)
+end
+
+return DriveIn
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="51">
+          <Properties>
             <string name="Name">Effects</string>
             <string name="Source"><![CDATA[--!strict
 -- The look: washed-out colour, soft blur, film grain, scanlines and a heavy vignette,
@@ -9867,7 +10672,7 @@ return Effects
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="51">
+        <Item class="ModuleScript" referent="52">
           <Properties>
             <string name="Name">InputState</string>
             <string name="Source"><![CDATA[--!strict
@@ -9896,7 +10701,7 @@ return InputState
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="52">
+        <Item class="ModuleScript" referent="53">
           <Properties>
             <string name="Name">Interactor</string>
             <string name="Source"><![CDATA[--!strict
@@ -10000,7 +10805,7 @@ return Interactor
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="53">
+        <Item class="ModuleScript" referent="54">
           <Properties>
             <string name="Name">Livestock</string>
             <string name="Source"><![CDATA[--!strict
@@ -10146,13 +10951,23 @@ local function penKey(a: Animal): string
 	return if a.PenMin then string.format("%s@%.1f,%.1f", a.Species, a.PenMin.X, a.PenMin.Y) else a.Model.Name
 end
 
+local pending: { [Model]: boolean } = {}
+
 local function track(inst: Instance)
-	if not inst:IsA("Model") or animals[inst] then
+	if not inst:IsA("Model") or animals[inst] or pending[inst] then
 		return
 	end
 	local model = inst :: Model
-	local root = model.PrimaryPart or model:FindFirstChild("Root")
-	if not root or not root:IsA("BasePart") then
+	-- The tag can arrive before all of the rig's parts have: wait for them.
+	pending[model] = true
+	local want = attr(model, "JointCount", 0) + 1
+	local waited = 0
+	while #model:GetChildren() < want and waited < 15 and model.Parent do
+		waited += task.wait(0.25)
+	end
+	pending[model] = nil
+	local root = model:FindFirstChild("Root")
+	if not root or not root:IsA("BasePart") or not model.Parent then
 		return
 	end
 	local species = attr(model, "Species", "Cow")
@@ -10691,9 +11506,11 @@ function Livestock.Start()
 	end
 	started = true
 	for _, inst in CollectionService:GetTagged("Livestock") do
-		track(inst)
+		task.spawn(track, inst)
 	end
-	CollectionService:GetInstanceAddedSignal("Livestock"):Connect(track)
+	CollectionService:GetInstanceAddedSignal("Livestock"):Connect(function(inst)
+		task.spawn(track, inst)
+	end)
 
 	local clock = 0
 	RunService.RenderStepped:Connect(function(dt)
@@ -10727,7 +11544,7 @@ return Livestock
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="54">
+        <Item class="ModuleScript" referent="55">
           <Properties>
             <string name="Name">Movement</string>
             <string name="Source"><![CDATA[--!strict
@@ -10827,7 +11644,7 @@ return Movement
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="55">
+        <Item class="ModuleScript" referent="56">
           <Properties>
             <string name="Name">PassesClient</string>
             <string name="Source"><![CDATA[--!strict
@@ -10991,7 +11808,7 @@ return PassesClient
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="56">
+        <Item class="ModuleScript" referent="57">
           <Properties>
             <string name="Name">TouchControls</string>
             <string name="Source"><![CDATA[--!strict
@@ -11123,11 +11940,11 @@ return TouchControls
 ]]></string>
           </Properties>
         </Item>
-        <Item class="Folder" referent="57">
+        <Item class="Folder" referent="58">
           <Properties>
             <string name="Name">UI</string>
           </Properties>
-          <Item class="ModuleScript" referent="58">
+          <Item class="ModuleScript" referent="59">
             <Properties>
               <string name="Name">Hud</string>
               <string name="Source"><![CDATA[--!strict
@@ -11462,7 +12279,7 @@ return Hud
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="59">
+          <Item class="ModuleScript" referent="60">
             <Properties>
               <string name="Name">Kit</string>
               <string name="Source"><![CDATA[--!strict
@@ -11481,6 +12298,9 @@ Kit.SpeakerColors = {
 	Casey = Color3.fromRGB(170, 200, 230),
 	Gran = Color3.fromRGB(236, 196, 120),
 	Man = Color3.fromRGB(214, 110, 96),
+	Dale = Color3.fromRGB(214, 110, 96),
+	Pruitt = Color3.fromRGB(200, 170, 130),
+	["Answering machine"] = Color3.fromRGB(170, 170, 170),
 	Dispatcher = Color3.fromRGB(140, 200, 150),
 	Deputy = Color3.fromRGB(140, 200, 150),
 	Clerk = Color3.fromRGB(190, 190, 190),
@@ -11552,7 +12372,7 @@ return Kit
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="60">
+          <Item class="ModuleScript" referent="61">
             <Properties>
               <string name="Name">Phone</string>
               <string name="Source"><![CDATA[--!strict
@@ -11750,7 +12570,7 @@ return Phone
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="61">
+          <Item class="ModuleScript" referent="62">
             <Properties>
               <string name="Name">Screens</string>
               <string name="Source"><![CDATA[--!strict
@@ -12578,7 +13398,7 @@ return Screens
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="62">
+        <Item class="ModuleScript" referent="63">
           <Properties>
             <string name="Name">ViewModel</string>
             <string name="Source"><![CDATA[--!strict
@@ -12786,7 +13606,7 @@ return ViewModel
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="63">
+  <Item class="Workspace" referent="64">
     <Properties>
       <string name="Name">Workspace</string>
       <bool name="NeedsPivotMigration">false</bool>

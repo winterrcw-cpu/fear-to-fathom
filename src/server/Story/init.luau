@@ -17,9 +17,9 @@ local Story = {}
 
 local INTRO = {
 	"Everything you're about to see happened to me in October of 2006.",
-	"My grandpa was having heart surgery at the hospital in the city, three hours away. Gran went with him.",
-	"Somebody had to watch the farm for the weekend. Feed the cat. Shut in the hens.",
-	"I was seventeen. I'd stayed out there a hundred times. I said yes without even thinking about it.",
+	"I was driving out to my gran's for the weekend. Three hours, mostly back roads.",
+	"She told me to take a shortcut. County Road 9, past the old farms. It'd save me an hour.",
+	"My car died on that road just after sunset. There was one light on, up a long gravel driveway.",
 	"My name is Casey. This is what happened at Wrenfield Farm.",
 }
 

@@ -212,11 +212,43 @@ end
 
 local function buildVehicles(outside: Instance, staging: Instance, refs: { [string]: any })
 	-- Casey's car, where it limped onto the shoulder of County Road 9 with a shredded front
-	-- tyre, sitting a little low on that corner. The opening cutscene drives it here.
-	local carCF = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0)) * CFrame.Angles(math.rad(0.8), 0, math.rad(-1.6))
+	-- tyre, sitting low on that corner (front left, the driver's side, facing the road).
+	-- The opening cutscene drives it here.
+	local flat = CFrame.lookAt(Vector3.new(4, 0, -154.2), Vector3.new(14, 0, -154.0))
+	local carCF = flat * CFrame.Angles(math.rad(-0.8), 0, math.rad(1.6))
 	local car = Vehicles.Car("CaseyCar", outside, carCF, Color3.fromRGB(122, 44, 40))
+	-- The drive-in moves the car by its pivot, with the driver's eye relative to it.
+	car.Model.WorldPivot = carCF
 	refs.CarTrunk = car.Parts.Trunk
 	refs.Car = car
+	local hub = carCF * Vector3.new(-2.75, 1.2, -4)
+	for _, p in car.Model:GetChildren() do
+		if p:IsA("BasePart") and (p.Name == "Wheel" or p.Name == "Hubcap") and (p.Position - hub).Magnitude < 0.2 then
+			p.Size = Vector3.new(p.Size.X, p.Size.Y * 0.9, p.Size.Z * 0.9)
+			if p.Name == "Wheel" then
+				refs.FlatTire = p
+			end
+		end
+	end
+	-- Strips of torn tread, and the nails that did it.
+	local rubber = look(car.Model, "Tread", Color3.fromRGB(26, 26, 26), M.Rubber, { CanQuery = false, CanCollide = false })
+	local nail = look(car.Model, "Nail", Color3.fromRGB(150, 150, 146), M.Metal, { CanQuery = false, CanCollide = false, CastShadow = false })
+	local r = 1.08
+	for i, a in { 0.5, 1.2, 1.9, 2.6, 3.4 } do
+		local rim = carCF * Vector3.new(-2.75 - 0.3 + (i % 3) * 0.3, 1.2 + math.sin(a) * r, -4 + math.cos(a) * r)
+		local centre = carCF * Vector3.new(-2.75 - 0.3 + (i % 3) * 0.3, 1.2, -4)
+		local t = table.clone(nail) :: any
+		t.Size = Vector3.new(0.14, 0.14, 0.06)
+		t.CFrame = CFrame.lookAt(rim, centre)
+		Build.Part(t)
+	end
+	for i, a in { 4.0, 4.5, 5.1 } do
+		local at = carCF * Vector3.new(-2.75 - 0.25 + i * 0.12, 1.2 + math.sin(a) * (r + 0.1), -4 + math.cos(a) * (r + 0.1))
+		local t = table.clone(rubber) :: any
+		t.Size = Vector3.new(0.5, 0.06, 0.9)
+		t.CFrame = CFrame.new(at) * carCF.Rotation * CFrame.Angles(a + 0.4 * i, 0, 0.3)
+		Build.Part(t)
+	end
 	-- The driver's eye, in the car's own space (front is -Z, the driver sits on the left).
 	refs.DriverSeat = CFrame.new(-1.3, 3.75, -0.3)
 

@@ -2,7 +2,7 @@
 
 A short, single-player, first-person horror story game for Roblox.
 
-You play Casey, a seventeen-year-old looking after their grandparents' farm for one weekend in October 2006. Most of the game is ordinary: chores, texts from Gran, a microwave dinner, locking up for the night. Then, at 1:17 AM, someone knocks on the front door.
+You play Casey, a seventeen-year-old driving to their gran's for the weekend in October 2006. Gran's shortcut takes Casey down County Road 9, where a tire blows out beside an old farm just after sunset. There's no signal and nobody answers the door, but the side door's open and the phone works, so Casey stays the night. Most of the evening is ordinary: feeding the animals, a microwave dinner, locking up. But the Wrens have been gone a week, their hired man still sleeps in the barn, and the house is full of things that don't add up. Then, at 1:17 AM, someone knocks on the front door.
 
 The game is built like a "based on a true story" slow-burn horror game: a long calm build-up, a few choices that matter, and a short, tense final act.
 
@@ -10,13 +10,16 @@ The game is built like a "based on a true story" slow-burn horror game: a long c
 
 - **Locked first-person camera** with head bob, crouching and a stamina-limited sprint.
 - **A grainy VHS look**: color grading, bloom, blur, scanlines, film grain and a vignette.
+- **An opening drive.** The game starts behind the wheel at sunset, until the tire blows and the car limps onto the shoulder.
 - **Everyday chores** that move the story forward: feeding the cat, shutting in the hens, carrying firewood, lighting the fire and heating dinner.
-- **A phone** (press TAB) with texts and calls from Gran, plus a working landline in the kitchen.
+- **Clues to find.** A newspaper, a note on the fridge, a calendar, a farm journal and, later, the padlocked room in the barn. None are required, but they tell you who Dale is before he knocks.
+- **A phone** (press TAB) with texts, plus the Wrens' landline in the kitchen for calling Gran or the sheriff. It rings once, too.
 - **Subtitles** for all dialogue and inner thoughts.
 - **Timed dialogue choices.** What you say through the door changes what happens next.
 - **Hiding spots.** You can hide in two wardrobes and the pantry, and look out through the slats.
 - **Holding your breath.** When he stands right outside your hiding spot, hold Space until he leaves.
-- **A stalker AI** that walks routes through the house, opens doors, checks hiding spots, and chases you if he sees you. Your flashlight makes you easier to spot.
+- **A stalker AI**: Dale, the hired man, a tall farmer in a straw hat and overalls carrying a lantern and a hay hook. He walks routes through the house, opens doors, checks hiding spots, and chases you if he sees you. Your flashlight makes you easier to spot.
+- **Living animals.** Cows and a calf in the pasture, pigs in the sty, sheep in the paddock, a horse and a cow in the barn stalls, and hens in the run. They graze, wander, keep together, step out of your way and turn their heads to watch you. At night they go to their sheds. When Dale comes near, they bolt. Each client animates them itself, so they cost no network traffic.
 - **Four endings**, saved per player and shown on the main menu.
 - **A second chance when he catches you.** A "He caught you." screen lets you:
   - get back up where you fell (with the Second Wind game pass);
@@ -25,7 +28,9 @@ The game is built like a "based on a true story" slow-burn horror game: a long c
 - **Two game passes**: Second Wind (revive) and Unseen (60 seconds of invisibility). See [Game passes](#game-passes).
 - **Phone and tablet controls**: drag to look, Roblox's thumbstick to move, and on-screen buttons for everything else.
 - **The whole map is built by code** when the server starts, so it works with nothing imported. That covers:
-  - the farmhouse (shutters, gutters, chimney smoke, a furnished interior), barn and chicken coop;
+  - the farmhouse (shutters, gutters, chimney smoke, a furnished interior);
+  - the barn, with horse stalls, a feed room, a hay loft and Dale's padlocked tack room;
+  - a chicken coop and run, a smokehouse, a pig sty, a sheep paddock and shed, and a cattle shed with a stock tank;
   - rolling terrain with a pond, dirt tracks and the county road;
   - a pine and autumn woods with a far treeline, and a cornfield with a scarecrow;
   - a windmill, grain silo, old tractor, stone well, clothesline, hay bales, fences, power lines and a mailbox;
@@ -115,7 +120,7 @@ Opening the door to him is an ending with no retry.
 
 ## Adding sounds (important)
 
-Roblox only lets a game play audio that you own or that is public in the Creator Store. Because of that, almost every sound in `src/shared/Sounds.luau` starts **blank**. A blank sound is skipped, so the game runs without errors before you add any. It will feel much flatter, though: knocks, door creaks, the chase music and the heartbeat are a big part of the horror.
+Roblox only lets a game play audio that you own or that is public in the Creator Store. Because of that, almost every sound in `src/shared/Sounds.luau` starts **blank**. A blank sound is skipped, so the game runs without errors before you add any. It will feel much flatter, though: knocks, door creaks, the chase music and the heartbeat are a big part of the horror. So are the engine and blowout in the opening drive, the doorbell, and the animals (`Moo`, `Whinny`, `PigGrunt`, `Bleat`, `Cluck`), which call out now and then and panic when Dale comes near.
 
 To add a sound:
 
@@ -153,9 +158,9 @@ The main menu also has a camera filter toggle and a mouse sensitivity setting.
 <details>
 <summary>Chapters</summary>
 
-1. **Arrival (dusk).** Get into the house, settle in, do the evening chores. Something is standing out past the coop.
-2. **Evening.** Gran calls. A pickup truck pulls up at the end of the drive with its lights on and just sits there. Lock up, close the curtains and go to bed.
-3. **1:17 AM.** Knocking. A man on the porch says his truck went into a ditch and asks to use the phone. Then the power goes out, and the generator is in the barn.
+1. **Breakdown (sunset).** A blowout on County Road 9, full of roofing nails. No signal. Walk up to Wrenfield Farm for help. Nobody answers the bell, but the side door's open. Call Gran from the kitchen, then feed the animals and settle in. A man in a straw hat watches from the trees, and every animal on the farm turns to look at him.
+2. **Evening.** The phone rings: Ed Pruitt from the next farm, asking after Walt and June and their hired man, Dale. A pickup pulls up behind your car with its lights on and just sits there. Lock up, close the curtains and go to bed.
+3. **1:17 AM.** Knocking. Dale is on the porch. He saw your little red car. Then the power goes out, the generator in the barn is dry, and the gas is in the room he keeps padlocked.
 4. **Inside.** If he gets in, hide, keep your flashlight off and hold your breath.
 
 </details>
@@ -181,7 +186,10 @@ src/server/            ServerScriptService.Server
   Map/                 Builds the farm + AI waypoint graph:
     Meshes, MeshManifest Finds the imported WrenfieldMeshes and places copies of them
     House, HouseDetail   Farmhouse shell, rooms, furniture; trim, roof detail, clutter
-    Outdoor              Porch, barn, coop, woodpile, story vehicles (rebuilt each restart)
+    Outdoor, BarnRooms   Porch, barn and its rooms, coop, smokehouse, woodpile, story
+                         vehicles (rebuilt each restart)
+    Farmyard, Livestock  Pens, sheds and troughs; the animal rigs (built once, into
+                         workspace.Scenery)
     Terrain              Uses the imported landscape, or builds ground, hills, pond,
                          tracks and road itself (once per server)
     Nature, Props        Trees, corn, reeds; windmill, silo, fences, poles (built once,
@@ -191,7 +199,7 @@ src/server/            ServerScriptService.Server
   Story/               Chapter1–4, Telephone, Props, Caught (the catch, caught screen,
                        revive and checkpoint resume)
   Passes.luau          Game pass ownership, purchases, revives left, invisibility timers
-  Stalker.luau         The man: pathing on the waypoint graph, sight, chase
+  Stalker.luau         Dale: his look, pathing on the waypoint graph, sight, chase
   Director.luau        Server → client commands (subtitles, choices, fades, camera)
   Session.luau         One playthrough's state and story helpers
   Doors, Hiding, Interaction, Atmosphere, Audio, Progress
@@ -199,6 +207,8 @@ src/client/            StarterPlayerScripts.Client
   CameraController     First-person camera, head bob, cutscene overrides, hide view
   Movement, Interactor, ViewModel (held items + flashlight), Effects (VHS), Audio
   Ambient              Animates models tagged Spin/Sway (windmill, swings, clock)
+  Livestock            Animates the farm animals (models tagged Livestock)
+  DriveIn              The opening drive: moves the car and rides the camera in it
   PassesClient         Pass ownership, buy prompts, the G key, Unseen's timer and tint
   TouchControls        Phone/tablet look-drag and on-screen buttons
   InputState           Sprint, breath and look input shared by keyboard and touch
@@ -222,9 +232,13 @@ Most gameplay numbers (speeds, stamina, the stalker's sight range and chase spee
 - Keep big props out of the stalker's walking routes. These are the outdoor edges in `Map/init.luau`.
 - Keep the windows' view down the driveway to the road clear. The story uses it.
 - **Making something move.** Give a model a `PrimaryPart` at its axis and call `Build.Animate(model, "Spin" | "Sway", speed, amount)`.
+- **Animals.** Pens, herd sizes and coats are set in `Map/Farmyard.luau`. Each herd has a pen box, circles to walk round (`Avoid`) and a shed to go to at night. The story steers them with three `workspace` attributes:
+  - `FarmMood` ("Day" or "Night");
+  - `FarmStare` (a position every animal stops and stares at);
+  - `HensIn` (sends the hens up the ramp into the coop).
 
 ## Status
 
-The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. That includes the game passes, the caught screen, the checkpoints, the phone controls and the imported models and landscape.
+The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. That includes the opening drive, the animals, the game passes, the caught screen, the checkpoints, the phone controls and the imported models and landscape.
 
 Expect to adjust some positions, timings and AI tuning on a first run. If something errors, the Output window will show which script and line.

@@ -56,6 +56,14 @@ local Sounds: { [string]: SoundDef } = {
 	TruckIdle = { Id = "", Volume = 0.4, Looped = true, Hint = "old truck idling" },
 	Owl = { Id = "", Volume = 0.4, Hint = "owl hoot" },
 	Hens = { Id = "", Volume = 0.4, Hint = "chickens clucking" },
+	-- The drive in.
+	CarEngine = { Id = "", Volume = 0.45, Looped = true, Hint = "car interior engine hum / road noise" },
+	CarRadio = { Id = "", Volume = 0.25, Looped = true, Hint = "quiet country song on an old car radio" },
+	TireBlowout = { Id = "", Volume = 1, Hint = "tire blowout bang" },
+	EngineCrank = { Id = "", Volume = 0.6, Hint = "car engine cranking but not starting" },
+	Hazards = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.15, Hint = "car hazard light ticking" },
+	Doorbell = { Id = "", Volume = 0.7, Hint = "old two-tone doorbell" },
+	MachineBeep = { Id = "", Volume = 0.6, Hint = "answering machine beep" },
 	-- Farm animals, played out in the world by client/Livestock.
 	Moo = { Id = "", Volume = 0.7, Hint = "cow moo" },
 	Whinny = { Id = "", Volume = 0.6, Hint = "horse whinny / nicker" },

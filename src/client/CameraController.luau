@@ -69,6 +69,14 @@ function CameraController.LookAt(position: Vector3, time: number)
 	}
 end
 
+-- Moves the current override without resetting where the player has looked within it (for a
+-- camera riding in a moving car).
+function CameraController.MoveOverride(cf: CFrame)
+	if override then
+		override.CFrame = cf
+	end
+end
+
 function CameraController.SetOverride(cf: CFrame?, fov: number?, freeLook: number?)
 	if cf then
 		override = { CFrame = cf, FOV = fov, FreeLook = freeLook }

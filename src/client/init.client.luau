@@ -15,6 +15,7 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local Livestock = require(script.Livestock)
+local DriveIn = require(script.DriveIn)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
 local TouchControls = require(script.TouchControls)
@@ -167,6 +168,9 @@ local handlers: { [string]: (any) -> () } = {
 	end,
 	Shake = function(p)
 		CameraController.Shake(p.Intensity, p.Duration)
+	end,
+	DriveIn = function(p)
+		DriveIn.Play(p)
 	end,
 	SetView = function(p)
 		CameraController.SetView(p.Yaw, p.Pitch)
