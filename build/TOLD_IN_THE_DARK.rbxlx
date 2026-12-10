@@ -407,7 +407,7 @@ local Sounds: { [string]: SoundDef } = {
 	-- Farm animals, played out in the world by client/Livestock.
 	Moo = { Id = "rbxassetid://115173834921761", Volume = 0.7, Hint = "cow moo" },
 	Whinny = { Id = "rbxassetid://112217555807925", Volume = 0.6, Hint = "horse whinny / nicker" },
-	PigGrunt = { Id = "", Volume = 0.5, Hint = "pig grunt / oink" },
+	PigGrunt = { Id = "rbxassetid://115031979271043", Volume = 0.5, Hint = "pig grunt / oink" },
 	Bleat = { Id = "rbxassetid://104400735221931", Volume = 0.5, Hint = "sheep bleat" },
 	Cluck = { Id = "rbxassetid://98814306212665", Volume = 0.45, Hint = "single chicken cluck" },
 	-- Round the farm, played by client/Soundscape.
