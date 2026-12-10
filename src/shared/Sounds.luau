@@ -1,13 +1,16 @@
 --!strict
 -- Every sound the game plays, in one place.
 --
--- Roblox only plays audio you (or Roblox) own or that is public in the Creator Store,
--- so most entries are left blank for you to fill in. A blank Id is silently skipped,
--- so the game runs fine before you add any audio.
+-- Every entry has an original sound made for it in assets/sounds/ (built by
+-- tools/soundgen/build.py). Roblox only plays audio the game's owner uploaded, or public
+-- audio, so upload them once and this file fills itself in:
 --
--- To fill one in: Studio > View > Toolbox > Audio, search for the hint, right-click a
--- result > "Copy Asset ID", and paste it as "rbxassetid://<number>".
--- "rbxasset://" ids are sounds that ship with the Roblox client and always work.
+--     ROBLOX_API_KEY=... python3 tools/soundgen/upload.py --user-id <your user id>
+--
+-- (see assets/sounds/README.md, which also covers uploading by hand in Studio). Until then a
+-- blank Id is silently skipped, so the game runs fine without audio; the "rbxasset://" ids
+-- are sounds that ship with Roblox and play straight away. To use a Creator Store sound
+-- instead, paste its "rbxassetid://<number>" over the Id; the Hint says what to search for.
 
 export type SoundDef = {
 	Id: string,
@@ -49,7 +52,7 @@ local Sounds: { [string]: SoundDef } = {
 	PowerUp = { Id = "", Volume = 0.6, Hint = "lights turning on buzz" },
 	PullCord = { Id = "", Volume = 0.7, Hint = "engine pull start" },
 	Match = { Id = "", Volume = 0.6, Hint = "match strike" },
-	Footsteps = { Id = "rbxasset://sounds/action_footsteps_plastic.mp3", Volume = 0.5, Hint = "boots walking" },
+	Footsteps = { Id = "", Volume = 0.5, Hint = "one heavy boot step on dirt" },
 	Stinger = { Id = "", Volume = 0.8, Hint = "horror stinger / jumpscare hit" },
 	Gasp = { Id = "", Volume = 0.7, Hint = "person gasping for air" },
 	Siren = { Id = "", Volume = 0.6, Hint = "distant police siren" },
@@ -62,6 +65,7 @@ local Sounds: { [string]: SoundDef } = {
 	TireBlowout = { Id = "", Volume = 1, Hint = "tire blowout bang" },
 	EngineCrank = { Id = "", Volume = 0.6, Hint = "car engine cranking but not starting" },
 	Hazards = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.15, Hint = "car hazard light ticking" },
+	RadioStatic = { Id = "", Volume = 0.45, Hint = "car radio static burst" },
 	Doorbell = { Id = "", Volume = 0.7, Hint = "old two-tone doorbell" },
 	MachineBeep = { Id = "", Volume = 0.6, Hint = "answering machine beep" },
 	-- Farm animals, played out in the world by client/Livestock.
@@ -70,6 +74,14 @@ local Sounds: { [string]: SoundDef } = {
 	PigGrunt = { Id = "", Volume = 0.5, Hint = "pig grunt / oink" },
 	Bleat = { Id = "", Volume = 0.5, Hint = "sheep bleat" },
 	Cluck = { Id = "", Volume = 0.45, Hint = "single chicken cluck" },
+	-- Round the farm, played by client/Soundscape.
+	Crow = { Id = "", Volume = 0.4, Hint = "crow caw" },
+	Coyote = { Id = "", Volume = 0.55, Hint = "distant coyotes howling and yipping" },
+	Creak = { Id = "", Volume = 0.35, Hint = "old house creak / floorboard settling" },
+	Rooster = { Id = "", Volume = 0.5, Hint = "distant rooster crowing" },
+	-- Dale, also client/Soundscape (Footsteps above are his boots).
+	Whistle = { Id = "", Volume = 0.5, Hint = "man whistling a slow tune" },
+	LanternCreak = { Id = "", Volume = 0.25, Hint = "lantern handle squeak" },
 	ClothRustle = { Id = "", Volume = 0.4, Hint = "clothes rustle" },
 	PourFood = { Id = "", Volume = 0.5, Hint = "pouring dry food in bowl" },
 	Typewriter = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.08, Hint = "typewriter key" },

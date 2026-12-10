@@ -461,6 +461,7 @@ return function(S: Session): string
 	end
 	Audio.Loop("Generator", R.Generator, true)
 	S:Power(true)
+	Audio.Play("PowerUp", R.BarnLight.Part)
 	R.BarnLight.Light.Enabled = true
 	R.BarnLight.Part.Material = Enum.Material.Neon
 	R.BarnLight.Part.Color = Color3.fromRGB(255, 230, 180)

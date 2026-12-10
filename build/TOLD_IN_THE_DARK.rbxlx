@@ -337,13 +337,16 @@ return Remotes
           <string name="Source"><![CDATA[--!strict
 -- Every sound the game plays, in one place.
 --
--- Roblox only plays audio you (or Roblox) own or that is public in the Creator Store,
--- so most entries are left blank for you to fill in. A blank Id is silently skipped,
--- so the game runs fine before you add any audio.
+-- Every entry has an original sound made for it in assets/sounds/ (built by
+-- tools/soundgen/build.py). Roblox only plays audio the game's owner uploaded, or public
+-- audio, so upload them once and this file fills itself in:
 --
--- To fill one in: Studio > View > Toolbox > Audio, search for the hint, right-click a
--- result > "Copy Asset ID", and paste it as "rbxassetid://<number>".
--- "rbxasset://" ids are sounds that ship with the Roblox client and always work.
+--     ROBLOX_API_KEY=... python3 tools/soundgen/upload.py --user-id <your user id>
+--
+-- (see assets/sounds/README.md, which also covers uploading by hand in Studio). Until then a
+-- blank Id is silently skipped, so the game runs fine without audio; the "rbxasset://" ids
+-- are sounds that ship with Roblox and play straight away. To use a Creator Store sound
+-- instead, paste its "rbxassetid://<number>" over the Id; the Hint says what to search for.
 
 export type SoundDef = {
 	Id: string,
@@ -385,7 +388,7 @@ local Sounds: { [string]: SoundDef } = {
 	PowerUp = { Id = "", Volume = 0.6, Hint = "lights turning on buzz" },
 	PullCord = { Id = "", Volume = 0.7, Hint = "engine pull start" },
 	Match = { Id = "", Volume = 0.6, Hint = "match strike" },
-	Footsteps = { Id = "rbxasset://sounds/action_footsteps_plastic.mp3", Volume = 0.5, Hint = "boots walking" },
+	Footsteps = { Id = "", Volume = 0.5, Hint = "one heavy boot step on dirt" },
 	Stinger = { Id = "", Volume = 0.8, Hint = "horror stinger / jumpscare hit" },
 	Gasp = { Id = "", Volume = 0.7, Hint = "person gasping for air" },
 	Siren = { Id = "", Volume = 0.6, Hint = "distant police siren" },
@@ -398,6 +401,7 @@ local Sounds: { [string]: SoundDef } = {
 	TireBlowout = { Id = "", Volume = 1, Hint = "tire blowout bang" },
 	EngineCrank = { Id = "", Volume = 0.6, Hint = "car engine cranking but not starting" },
 	Hazards = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.15, Hint = "car hazard light ticking" },
+	RadioStatic = { Id = "", Volume = 0.45, Hint = "car radio static burst" },
 	Doorbell = { Id = "", Volume = 0.7, Hint = "old two-tone doorbell" },
 	MachineBeep = { Id = "", Volume = 0.6, Hint = "answering machine beep" },
 	-- Farm animals, played out in the world by client/Livestock.
@@ -406,6 +410,14 @@ local Sounds: { [string]: SoundDef } = {
 	PigGrunt = { Id = "", Volume = 0.5, Hint = "pig grunt / oink" },
 	Bleat = { Id = "", Volume = 0.5, Hint = "sheep bleat" },
 	Cluck = { Id = "", Volume = 0.45, Hint = "single chicken cluck" },
+	-- Round the farm, played by client/Soundscape.
+	Crow = { Id = "", Volume = 0.4, Hint = "crow caw" },
+	Coyote = { Id = "", Volume = 0.55, Hint = "distant coyotes howling and yipping" },
+	Creak = { Id = "", Volume = 0.35, Hint = "old house creak / floorboard settling" },
+	Rooster = { Id = "", Volume = 0.5, Hint = "distant rooster crowing" },
+	-- Dale, also client/Soundscape (Footsteps above are his boots).
+	Whistle = { Id = "", Volume = 0.5, Hint = "man whistling a slow tune" },
+	LanternCreak = { Id = "", Volume = 0.25, Hint = "lantern handle squeak" },
 	ClothRustle = { Id = "", Volume = 0.4, Hint = "clothes rustle" },
 	PourFood = { Id = "", Volume = 0.5, Hint = "pouring dry food in bowl" },
 	Typewriter = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.08, Hint = "typewriter key" },
@@ -8020,6 +8032,7 @@ type Session = Session.Session
 local CRUISE_SPEED = 30
 local CRUISE_TIME = 11
 local STOP_TIME = 5
+local RADIO_LOST = 2.5 -- seconds of dead air before the tyre goes
 
 -- Optional things to look at in the house. Each says what it tells you once; the papers open
 -- full screen so they can be read.
@@ -8130,10 +8143,13 @@ return function(S: Session)
 	S:Think("Gran said the shortcut would save me an hour.")
 	S:Think("That was an hour ago.")
 	S:Think("...Where even is this?")
+	-- Out here even the radio gives up: a crackle, then just the road.
+	task.wait(math.max(0, CRUISE_TIME - RADIO_LOST - (os.clock() - started)))
+	S:Sound("RadioStatic")
+	S:Loop("CarRadio", false, 0.4)
 	task.wait(math.max(0, CRUISE_TIME - (os.clock() - started)))
 
 	-- Bang.
-	S:Loop("CarRadio", false)
 	S:Sound("TireBlowout")
 	S:Shake(0.9, 1.4)
 	S:SayAsync("Casey", "Whoa, whoa, WHOA-", 2)
@@ -9091,6 +9107,7 @@ return function(S: Session): string
 	end
 	Audio.Loop("Generator", R.Generator, true)
 	S:Power(true)
+	Audio.Play("PowerUp", R.BarnLight.Part)
 	R.BarnLight.Light.Enabled = true
 	R.BarnLight.Part.Material = Enum.Material.Neon
 	R.BarnLight.Part.Color = Color3.fromRGB(255, 230, 180)
@@ -9446,6 +9463,7 @@ return function(S: Session, entry: string): string
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)
 	Atmosphere.Apply("Dawn")
+	S:Sound("Rooster")
 	S:Clock("6:52 AM", "Saturday", 3)
 	return "LongNight"
 end
@@ -9722,6 +9740,7 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local Livestock = require(script.Livestock)
+local Soundscape = require(script.Soundscape)
 local DriveIn = require(script.DriveIn)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
@@ -9767,6 +9786,7 @@ PassesClient.CanUseKeys = function()
 	return not inMenus()
 end
 TouchControls.Start(inMenus)
+Soundscape.Start(inMenus)
 
 Screens.OnModalChanged = function(isModal)
 	CameraController.MouseFree = isModal
@@ -10083,8 +10103,16 @@ local function make(name: string): Sound?
 	return sound
 end
 
--- A one-off sound out in the world at `position`, fading with distance (animals, mostly).
-function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?)
+-- How far a world sound carries. It plays at full volume out to a quarter of `range`, then
+-- fades to nothing at `range` (default: 10 and 150 studs, about right for an animal).
+local function setRange(sound: Sound, range: number?)
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.RollOffMinDistance = if range then range / 4 else 10
+	sound.RollOffMaxDistance = range or 150
+end
+
+-- A one-off sound out in the world at `position` (animals, coyotes, creaks, boots).
+function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?, range: number?)
 	local sound = make(name)
 	if not sound then
 		return
@@ -10095,9 +10123,7 @@ function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pit
 	holder.Parent = workspace.Terrain
 	sound.Parent = holder
 	sound.Looped = false
-	sound.RollOffMode = Enum.RollOffMode.InverseTapered
-	sound.RollOffMinDistance = 10
-	sound.RollOffMaxDistance = 150
+	setRange(sound, range)
 	if volumeScale then
 		sound.Volume *= volumeScale
 	end
@@ -10110,6 +10136,41 @@ function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pit
 		if holder.Parent then
 			holder:Destroy()
 		end
+	end)
+end
+
+-- A one-off sound that moves with `part` (Dale's whistling, his lantern). Returns it, so it
+-- can be cut short with Audio.Fade.
+function Audio.PlayOn(name: string, part: BasePart, volumeScale: number?, pitch: number?, range: number?): Sound?
+	local sound = make(name)
+	if not sound then
+		return nil
+	end
+	sound.Parent = part
+	sound.Looped = false
+	setRange(sound, range)
+	if volumeScale then
+		sound.Volume *= volumeScale
+	end
+	sound.PlaybackSpeed *= pitch or 1
+	sound:Play()
+	sound.Ended:Once(function()
+		sound:Destroy()
+	end)
+	task.delay(30, function()
+		if sound.Parent then
+			sound:Destroy()
+		end
+	end)
+	return sound
+end
+
+-- Fades a playing sound out and gets rid of it.
+function Audio.Fade(sound: Sound, time: number)
+	local tween = TweenService:Create(sound, TweenInfo.new(time), { Volume = 0 })
+	tween:Play()
+	tween.Completed:Once(function()
+		sound:Destroy()
 	end)
 end
 
@@ -11810,6 +11871,228 @@ return PassesClient
         </Item>
         <Item class="ModuleScript" referent="57">
           <Properties>
+            <string name="Name">Soundscape</string>
+            <string name="Source"><![CDATA[--!strict
+-- The farm's incidental sounds. Each client plays its own, so nothing is replicated:
+--   * out in the open: crows by day; after dark, the owl in the trees and coyotes far off
+--   * under a roof (the house, the barn, the smokehouse): old boards creaking and settling
+--   * Dale: his boots, the squeak of his lantern, and the tune he whistles as he walks
+--     (never in a chase, and he stops mid-tune when he stops walking).
+-- Nothing ambient plays in the menus, before the farm has a mood (workspace FarmMood), or
+-- while the player is frozen in a cutscene. Dale is heard whenever he's out.
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Audio = require(script.Parent.Audio)
+
+local Soundscape = {}
+
+local player = Players.LocalPlayer
+local rng = Random.new()
+
+-- Buildings whose roofs count as being inside, for the creaks.
+local ROOFED = { "House", "Barn", "Smokehouse" }
+
+type Range = { Min: number, Max: number }
+type Kind = {
+	Sound: string,
+	Every: Range, -- seconds between them
+	Distance: Range, -- studs from the player, in a random direction
+	Height: Range, -- studs above (or below) the player's eye
+	Range: number, -- how far the sound carries (see Audio.PlayAt)
+	Mood: string?, -- only by "Day" or only at "Night"
+	Where: string?, -- only "Outside" or only "Inside"
+	InsideVolume: number?, -- heard through the walls at this volume
+}
+
+local KINDS: { Kind } = {
+	{ Sound = "Crow", Every = { Min = 25, Max = 60 }, Distance = { Min = 60, Max = 110 }, Height = { Min = 15, Max = 30 }, Range = 300, Mood = "Day", Where = "Outside" },
+	{ Sound = "Owl", Every = { Min = 35, Max = 80 }, Distance = { Min = 40, Max = 80 }, Height = { Min = 12, Max = 24 }, Range = 250, Mood = "Night", Where = "Outside" },
+	{ Sound = "Coyote", Every = { Min = 55, Max = 120 }, Distance = { Min = 120, Max = 160 }, Height = { Min = 0, Max = 10 }, Range = 600, Mood = "Night", InsideVolume = 0.45 },
+	{ Sound = "Creak", Every = { Min = 14, Max = 40 }, Distance = { Min = 5, Max = 14 }, Height = { Min = -3, Max = 5 }, Range = 60, Where = "Inside" },
+}
+
+local function roll(r: Range): number
+	return rng:NextNumber(r.Min, r.Max)
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local function underRoof(eye: Vector3): boolean
+	local character = player.Character
+	rayParams.FilterDescendantsInstances = if character then { character } else {}
+	local hit = workspace:Raycast(eye, Vector3.new(0, 60, 0), rayParams)
+	if not hit then
+		return false
+	end
+	for _, name in ROOFED do
+		if hit.Instance:FindFirstAncestor(name) then
+			return true
+		end
+	end
+	return false
+end
+
+local function somewhere(eye: Vector3, kind: Kind): Vector3
+	local angle = rng:NextNumber(0, math.pi * 2)
+	local dist = roll(kind.Distance)
+	return eye + Vector3.new(math.cos(angle) * dist, roll(kind.Height), math.sin(angle) * dist)
+end
+
+-- Dale -----------------------------------------------------------------------------------------
+
+local STILL_GRACE = 0.6 -- a pause at a corner doesn't end the tune; standing still does
+
+local dale: Model? = nil
+local stepIn = 0
+local lanternIn = 2
+local whistleIn = rng:NextNumber(6, 14)
+local stillFor = 0
+local tune: Sound? = nil
+
+local function stopTune(time: number)
+	local playing = tune
+	tune = nil
+	if playing and playing.Parent then
+		Audio.Fade(playing, time)
+	end
+end
+
+local function findDale(): Model?
+	for _, inst in CollectionService:GetTagged("Stalker") do
+		if inst:IsA("Model") and inst:IsDescendantOf(workspace) then
+			return inst
+		end
+	end
+	return nil
+end
+
+local function updateDale(dt: number)
+	local model = dale
+	local found = if model then model:FindFirstChild("HumanoidRootPart") else nil
+	if not model or not found or not found:IsA("BasePart") then
+		stopTune(0.3)
+		return
+	end
+	local root = found :: BasePart
+	local v = root.AssemblyLinearVelocity
+	local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+	if speed < 1.5 then
+		stillFor += dt
+		stepIn = math.min(stepIn, 0.15) -- the first step lands as soon as he sets off
+		if stillFor > STILL_GRACE then
+			stopTune(0.4)
+		end
+		return
+	end
+	stillFor = 0
+	local running = speed > 12
+
+	stepIn -= dt
+	if stepIn <= 0 then
+		stepIn = math.clamp(4.2 / speed, 0.26, 0.7)
+		local feet = root.Position - Vector3.new(0, 2.6, 0)
+		Audio.PlayAt("Footsteps", feet, if running then 1 else 0.75, rng:NextNumber(0.9, 1.08), 90)
+	end
+
+	lanternIn -= dt
+	if lanternIn <= 0 then
+		lanternIn = rng:NextNumber(1.2, 2.6)
+		local lantern = model:FindFirstChild("LanternGlass", true)
+		if lantern and lantern:IsA("BasePart") then
+			Audio.PlayOn("LanternCreak", lantern, rng:NextNumber(0.6, 1), rng:NextNumber(0.9, 1.1), 50)
+		end
+	end
+
+	if running then
+		stopTune(0.2)
+		return
+	end
+	whistleIn -= dt
+	if whistleIn <= 0 and not tune then
+		whistleIn = rng:NextNumber(18, 35)
+		local head = model:FindFirstChild("Head")
+		if head and head:IsA("BasePart") then
+			tune = Audio.PlayOn("Whistle", head, 1, rng:NextNumber(0.96, 1.03), 160)
+			local playing = tune
+			if playing then
+				playing.Ended:Once(function()
+					if tune == playing then
+						tune = nil
+					end
+				end)
+			end
+		end
+	end
+end
+
+-- Start ----------------------------------------------------------------------------------------
+
+local started = false
+
+-- `blocked` says when the game isn't being played (menus, ending screens).
+function Soundscape.Start(blocked: () -> boolean)
+	if started then
+		return
+	end
+	started = true
+
+	local timers: { number } = {}
+	for i, kind in KINDS do
+		timers[i] = roll(kind.Every) * 0.5
+	end
+	local tick = 0
+
+	RunService.Heartbeat:Connect(function(dt)
+		if blocked() then
+			stopTune(0.3)
+			return
+		end
+		tick += dt
+		if tick < 0.25 then
+			updateDale(dt)
+			return
+		end
+		local step = tick
+		tick = 0
+		dale = findDale()
+		updateDale(dt)
+
+		local mood = workspace:GetAttribute("FarmMood")
+		local camera = workspace.CurrentCamera
+		if type(mood) ~= "string" or not camera or player:GetAttribute("Frozen") == true then
+			return
+		end
+		local eye = camera.CFrame.Position
+		local inside = underRoof(eye)
+		for i, kind in KINDS do
+			timers[i] -= step
+			if timers[i] > 0 then
+				continue
+			end
+			timers[i] = roll(kind.Every)
+			if kind.Mood and kind.Mood ~= mood then
+				continue
+			end
+			if (kind.Where == "Outside" and inside) or (kind.Where == "Inside" and not inside) then
+				continue
+			end
+			local volume = if inside and kind.InsideVolume then kind.InsideVolume else rng:NextNumber(0.75, 1)
+			Audio.PlayAt(kind.Sound, somewhere(eye, kind), volume, rng:NextNumber(0.92, 1.08), kind.Range)
+		end
+	end)
+end
+
+return Soundscape
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="58">
+          <Properties>
             <string name="Name">TouchControls</string>
             <string name="Source"><![CDATA[--!strict
 -- Phones and tablets: drag anywhere that isn't a button to look around, move with Roblox's
@@ -11940,11 +12223,11 @@ return TouchControls
 ]]></string>
           </Properties>
         </Item>
-        <Item class="Folder" referent="58">
+        <Item class="Folder" referent="59">
           <Properties>
             <string name="Name">UI</string>
           </Properties>
-          <Item class="ModuleScript" referent="59">
+          <Item class="ModuleScript" referent="60">
             <Properties>
               <string name="Name">Hud</string>
               <string name="Source"><![CDATA[--!strict
@@ -12279,7 +12562,7 @@ return Hud
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="60">
+          <Item class="ModuleScript" referent="61">
             <Properties>
               <string name="Name">Kit</string>
               <string name="Source"><![CDATA[--!strict
@@ -12372,7 +12655,7 @@ return Kit
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="61">
+          <Item class="ModuleScript" referent="62">
             <Properties>
               <string name="Name">Phone</string>
               <string name="Source"><![CDATA[--!strict
@@ -12570,7 +12853,7 @@ return Phone
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="62">
+          <Item class="ModuleScript" referent="63">
             <Properties>
               <string name="Name">Screens</string>
               <string name="Source"><![CDATA[--!strict
@@ -13398,7 +13681,7 @@ return Screens
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="63">
+        <Item class="ModuleScript" referent="64">
           <Properties>
             <string name="Name">ViewModel</string>
             <string name="Source"><![CDATA[--!strict
@@ -13606,7 +13889,7 @@ return ViewModel
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="64">
+  <Item class="Workspace" referent="65">
     <Properties>
       <string name="Name">Workspace</string>
       <bool name="NeedsPivotMigration">false</bool>

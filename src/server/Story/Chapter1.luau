@@ -22,6 +22,7 @@ type Session = Session.Session
 local CRUISE_SPEED = 30
 local CRUISE_TIME = 11
 local STOP_TIME = 5
+local RADIO_LOST = 2.5 -- seconds of dead air before the tyre goes
 
 -- Optional things to look at in the house. Each says what it tells you once; the papers open
 -- full screen so they can be read.
@@ -132,10 +133,13 @@ return function(S: Session)
 	S:Think("Gran said the shortcut would save me an hour.")
 	S:Think("That was an hour ago.")
 	S:Think("...Where even is this?")
+	-- Out here even the radio gives up: a crackle, then just the road.
+	task.wait(math.max(0, CRUISE_TIME - RADIO_LOST - (os.clock() - started)))
+	S:Sound("RadioStatic")
+	S:Loop("CarRadio", false, 0.4)
 	task.wait(math.max(0, CRUISE_TIME - (os.clock() - started)))
 
 	-- Bang.
-	S:Loop("CarRadio", false)
 	S:Sound("TireBlowout")
 	S:Shake(0.9, 1.4)
 	S:SayAsync("Casey", "Whoa, whoa, WHOA-", 2)

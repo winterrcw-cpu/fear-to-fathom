@@ -37,6 +37,14 @@ The game is built like a "based on a true story" slow-burn horror game: a long c
   - detailed cars and pickups.
 - **Optional 3D models and landscape.** Real tree, rock, corn, pumpkin and scarecrow meshes, plus a heightmap landscape with hills and a ridge, are in `assets/`. When you import them, the game uses them in place of the part-built versions. See [`assets/README.md`](assets/README.md).
 - **Ambient motion.** The windmill turns, swings drift, washing flaps in the wind and the hall clock's pendulum swings. Each client animates these itself, so it costs no network traffic.
+- **Original sound design.** All 56 sounds were made from scratch for this game and are in `assets/sounds/`, ready to upload. They include:
+  - the night and the wind, the fire, the house humming and settling;
+  - the doors, the knocks, the breaking glass and the deadbolt;
+  - the car, the generator, the phones and the doorbell;
+  - every animal;
+  - the heartbeat, the scare stinger, the dread drone and the chase music;
+  - an original country song on the car radio.
+- **A soundscape that reacts.** Crows call by day. After dark there are owls in the trees and coyotes far off. Under a roof, the old boards creak around you. You can hear Dale before you see him: his boots, the squeak of his lantern, and the slow tune he whistles as he walks. He never whistles in a chase, and he breaks off mid-tune when he stops.
 
 ## Running it
 
@@ -120,16 +128,16 @@ Opening the door to him is an ending with no retry.
 
 ## Adding sounds (important)
 
-Roblox only lets a game play audio that you own or that is public in the Creator Store. Because of that, almost every sound in `src/shared/Sounds.luau` starts **blank**. A blank sound is skipped, so the game runs without errors before you add any. It will feel much flatter, though: knocks, door creaks, the chase music and the heartbeat are a big part of the horror. So are the engine and blowout in the opening drive, the doorbell, and the animals (`Moo`, `Whinny`, `PigGrunt`, `Bleat`, `Cluck`), which call out now and then and panic when Dale comes near.
+Every sound has an original file in `assets/sounds/`. Roblox only plays audio that the game's owner uploaded (or that is public in the Creator Store), though, so the entries in `src/shared/Sounds.luau` stay **blank** until you upload them. A blank sound is skipped, so the game runs without errors before then, but it feels much flatter: knocks, creaks, the chase music and the heartbeat are a big part of the horror.
 
-To add a sound:
+One command uploads them all and fills in `Sounds.luau`. You need an Open Cloud API key with the Assets API and your Roblox user ID:
 
-1. In Studio, open **View → Toolbox → Audio**.
-2. Search for the `Hint` text next to the sound (for example, "three knocks on wooden door").
-3. Right-click a result → **Copy Asset ID**.
-4. Paste it as the sound's `Id`, for example `Id = "rbxassetid://1234567890"`.
+```sh
+export ROBLOX_API_KEY=...     # never commit this
+python3 tools/soundgen/upload.py --user-id 12345678    # or --group-id for a group game
+```
 
-Start with these: `Knock`, `Bang`, `DoorOpen`, `DoorClose`, `DoorLocked`, `GlassBreak`, `Stinger`, `Heartbeat`, `ChaseMusic`, `DreadDrone`, `NightAmbience`, `PhoneRing`, `LandlineRing`, `PowerDown`, `Siren`.
+[`assets/sounds/README.md`](assets/sounds/README.md) has the steps for getting a key, the way to upload by hand in Studio instead, and a list of every sound. To use a Creator Store sound in place of one, paste its `rbxassetid://...` over the `Id`; the `Hint` says what to search for.
 
 ## Controls
 
@@ -208,14 +216,19 @@ src/client/            StarterPlayerScripts.Client
   Movement, Interactor, ViewModel (held items + flashlight), Effects (VHS), Audio
   Ambient              Animates models tagged Spin/Sway (windmill, swings, clock)
   Livestock            Animates the farm animals (models tagged Livestock)
+  Soundscape           Crows, owls, coyotes and creaks round the player; Dale's boots,
+                       lantern and whistling
   DriveIn              The opening drive: moves the car and rides the camera in it
   PassesClient         Pass ownership, buy prompts, the G key, Unseen's timer and tint
   TouchControls        Phone/tablet look-drag and on-screen buttons
   InputState           Sprint, breath and look input shared by keyboard and touch
   UI/                  HUD, phone, choice/narration/breath/caught screens, menu + pass
                        store, endings
-assets/                3D models, landscape images and previews (see assets/README.md)
-tools/assetgen/        Python scripts that generate everything in assets/
+assets/                3D models, landscape images and previews (see assets/README.md);
+                       sounds/ has every sound, ready to upload (assets/sounds/README.md)
+tools/assetgen/        Python scripts that generate the models, textures and landscape
+tools/soundgen/        Python scripts that synthesize every sound (build.py), and upload
+                       them and write their IDs into Sounds.luau (upload.py)
 ```
 
 Most gameplay numbers (speeds, stamina, the stalker's sight range and chase speed, breath timing) are in `src/shared/Config.luau`.
@@ -239,6 +252,6 @@ Most gameplay numbers (speeds, stamina, the stalker's sight range and chase spee
 
 ## Status
 
-The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. That includes the opening drive, the animals, the game passes, the caught screen, the checkpoints, the phone controls and the imported models and landscape.
+The code passes `selene` linting and `rojo build`, but it **has not been play-tested in Studio yet**. That includes the opening drive, the animals, the game passes, the caught screen, the checkpoints, the phone controls, the imported models and landscape, and the soundscape. The sounds were checked by their waveforms and spectrograms, not yet heard in the game, so expect to adjust some `Volume`s in `Sounds.luau`.
 
 Expect to adjust some positions, timings and AI tuning on a first run. If something errors, the Output window will show which script and line.

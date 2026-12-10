@@ -332,6 +332,7 @@ return function(S: Session, entry: string): string
 	S:Think("I'm not moving. Not until it's light out.")
 	S:Fade(true, 4)
 	Atmosphere.Apply("Dawn")
+	S:Sound("Rooster")
 	S:Clock("6:52 AM", "Saturday", 3)
 	return "LongNight"
 end

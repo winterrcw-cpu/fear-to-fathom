@@ -15,6 +15,7 @@ local Movement = require(script.Movement)
 local Interactor = require(script.Interactor)
 local Ambient = require(script.Ambient)
 local Livestock = require(script.Livestock)
+local Soundscape = require(script.Soundscape)
 local DriveIn = require(script.DriveIn)
 local ViewModel = require(script.ViewModel)
 local PassesClient = require(script.PassesClient)
@@ -60,6 +61,7 @@ PassesClient.CanUseKeys = function()
 	return not inMenus()
 end
 TouchControls.Start(inMenus)
+Soundscape.Start(inMenus)
 
 Screens.OnModalChanged = function(isModal)
 	CameraController.MouseFree = isModal

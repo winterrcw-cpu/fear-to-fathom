@@ -30,8 +30,16 @@ local function make(name: string): Sound?
 	return sound
 end
 
--- A one-off sound out in the world at `position`, fading with distance (animals, mostly).
-function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?)
+-- How far a world sound carries. It plays at full volume out to a quarter of `range`, then
+-- fades to nothing at `range` (default: 10 and 150 studs, about right for an animal).
+local function setRange(sound: Sound, range: number?)
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.RollOffMinDistance = if range then range / 4 else 10
+	sound.RollOffMaxDistance = range or 150
+end
+
+-- A one-off sound out in the world at `position` (animals, coyotes, creaks, boots).
+function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pitch: number?, range: number?)
 	local sound = make(name)
 	if not sound then
 		return
@@ -42,9 +50,7 @@ function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pit
 	holder.Parent = workspace.Terrain
 	sound.Parent = holder
 	sound.Looped = false
-	sound.RollOffMode = Enum.RollOffMode.InverseTapered
-	sound.RollOffMinDistance = 10
-	sound.RollOffMaxDistance = 150
+	setRange(sound, range)
 	if volumeScale then
 		sound.Volume *= volumeScale
 	end
@@ -57,6 +63,41 @@ function Audio.PlayAt(name: string, position: Vector3, volumeScale: number?, pit
 		if holder.Parent then
 			holder:Destroy()
 		end
+	end)
+end
+
+-- A one-off sound that moves with `part` (Dale's whistling, his lantern). Returns it, so it
+-- can be cut short with Audio.Fade.
+function Audio.PlayOn(name: string, part: BasePart, volumeScale: number?, pitch: number?, range: number?): Sound?
+	local sound = make(name)
+	if not sound then
+		return nil
+	end
+	sound.Parent = part
+	sound.Looped = false
+	setRange(sound, range)
+	if volumeScale then
+		sound.Volume *= volumeScale
+	end
+	sound.PlaybackSpeed *= pitch or 1
+	sound:Play()
+	sound.Ended:Once(function()
+		sound:Destroy()
+	end)
+	task.delay(30, function()
+		if sound.Parent then
+			sound:Destroy()
+		end
+	end)
+	return sound
+end
+
+-- Fades a playing sound out and gets rid of it.
+function Audio.Fade(sound: Sound, time: number)
+	local tween = TweenService:Create(sound, TweenInfo.new(time), { Volume = 0 })
+	tween:Play()
+	tween.Completed:Once(function()
+		sound:Destroy()
 	end)
 end
 
